@@ -11,6 +11,8 @@ interface WriterShortcutsOptions {
   focusMode: boolean
   onOpenPicker: () => void
   onToggleFocus: () => void
+  /** 切换浮动窗口与脑图区域。 */
+  onToggleSurface: () => void
   onSave: () => void
 }
 
@@ -19,6 +21,7 @@ export function useWriterShortcuts({
   focusMode,
   onOpenPicker,
   onToggleFocus,
+  onToggleSurface,
   onSave,
 }: WriterShortcutsOptions): void {
   useEffect(() => {
@@ -39,9 +42,14 @@ export function useWriterShortcuts({
         onToggleFocus()
         return
       }
+      if (modifier && event.shiftKey && event.key.toLowerCase() === 'e') {
+        event.preventDefault()
+        onToggleSurface()
+        return
+      }
       if (event.key === 'Escape' && !pickerOpen && focusMode) onToggleFocus()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [focusMode, onOpenPicker, onSave, onToggleFocus, pickerOpen])
+  }, [focusMode, onOpenPicker, onSave, onToggleFocus, onToggleSurface, pickerOpen])
 }

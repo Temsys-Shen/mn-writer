@@ -1,3 +1,5 @@
+import { hostApi } from './host'
+
 interface BridgeErrorPayload {
   code: string
   message: string
@@ -62,13 +64,7 @@ export async function callBridge<T>(
   options?: { method?: 'GET' | 'POST'; body?: unknown },
   timeout = REQUEST_TIMEOUT,
 ): Promise<T> {
-  const bridge = typeof window === 'undefined' ? undefined : window.mn
-  if (!bridge || typeof bridge.api !== 'function') throw new BridgeUnavailableError()
-  const result = await withTimeout(
-    bridge.api<T & BridgeResponse>(path, options as RequestInit | undefined),
-    path,
-    timeout,
-  )
+  const result = await withTimeout(hostApi<T & BridgeResponse>(path, options, timeout), path, timeout)
   if (result && typeof result === 'object' && 'error' in result && result.error) {
     throw new BridgeCallError(result.error)
   }

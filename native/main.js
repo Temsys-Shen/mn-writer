@@ -1,140 +1,340 @@
 JSB.require("SelectionBridge");
+JSB.require("CardBridge");
 JSB.require("CitekeyBridge");
 JSB.require("StorageBridge");
 JSB.require("MediaBridge");
 JSB.require("LayoutBridge");
 JSB.require("DragGuard");
 JSB.require("PanelBridge");
+JSB.require("DiagLog");
+JSB.require("HostShim");
+JSB.require("HostBridge");
+JSB.require("EmbeddedView");
 
-function handlePanelMessage(addon, name, payload) {
-  if (name === "ping") {
-    return { ok: true, payload: payload === undefined ? null : payload };
+// 所有插件的原生脚本共享同一个全局环境，同名的顶层声明会互相覆盖。
+// 因此本文件除 JSB.newAddon 之外不向全局暴露任何名字。
+var __MN_WRITER_ADDON__ = (function () {
+  /** 当前形态：floating 为浮动窗口，embedded 为脑图区视图。 */
+  var mode = "floating";
+
+  function log(message) {
+    __MN_WRITER_LOG__.log(message);
   }
-  if (name === "selection:list") {
-    return { noteIds: __MN_WRITER_SELECTION__.selectedNoteIds(addon) };
+
+  /** 取得学习集控制器。 */
+  function studyControllerOf(addon) {
+    try {
+      return Application.sharedInstance().studyController(addon.window);
+    } catch (error) {
+      return null;
+    }
   }
-  if (name === "storage:load") {
-    var keys = payload && Array.isArray(payload.keys) ? payload.keys : [];
-    return { values: __MN_WRITER_STORAGE__.load(keys) };
+
+  /**
+   * 由浮动面板代为调用网页桥接口。
+   *
+   * 嵌入脑图区的视图访问不到网页桥，
+   * 隐藏状态的浮动面板页面仍然可以，页面把请求交给原生层，原生层再转给它。
+   */
+  function proxyToPanel(addon, name, payload) {
+    var panel = addon.panelBridge.current();
+    if (!panel) return { ok: false, reason: "no-panel" };
+    var request = {
+      id: "proxy-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8),
+      name: name,
+      payload: payload === undefined ? null : payload,
+    };
+    try {
+      panel.post("host", { action: "request", request: request });
+    } catch (error) {
+      return { ok: false, reason: "post" };
+    }
+    return { ok: true, pending: request.id };
   }
-  if (name === "storage:save") {
-    return __MN_WRITER_STORAGE__.save(payload);
+
+  /**
+   * 代理请求的结果。
+   *
+   * 请求编号由嵌入视图给出，回复时原样带回，页面据此兑现等待中的请求。
+   */
+  function replyProxy(addon, id, ok, result, error) {
+    var panel = addon.panelBridge.current();
+    if (!panel) return { ok: false, reason: "no-panel" };
+    try {
+      panel.post("host", {
+        action: "reply",
+        reply: { id: id, ok: ok, result: result, error: error },
+      });
+    } catch (failure) {
+      return { ok: false, reason: "post" };
+    }
+    return { ok: true };
   }
-  if (name === "documents:load") {
-    return __MN_WRITER_STORAGE__.loadDocuments();
+
+  /** 处理浮动面板发来的消息。 */
+  function handlePanelMessage(addon, name, payload) {
+    if (name === "ping") {
+      return { ok: true, payload: payload === undefined ? null : payload };
+    }
+    if (name === "selection:list") {
+      return { noteIds: __MN_WRITER_SELECTION__.selectedNoteIds(addon) };
+    }
+    if (name === "selection:read") {
+      return __MN_WRITER_SELECTION__.describeSelection(addon);
+    }
+    if (name === "excerpt:create") {
+      return __MN_WRITER_SELECTION__.createExcerpt(addon);
+    }
+    if (name === "cards:read") {
+      // 直读卡片，绕开网页桥代理。
+      var body2 = payload || {};
+      return __MN_WRITER_CARD__.readCards(body2.noteIds);
+    }
+    if (name === "storage:load") {
+      var keys = payload && Array.isArray(payload.keys) ? payload.keys : [];
+      return { values: __MN_WRITER_STORAGE__.load(keys) };
+    }
+    if (name === "storage:save") return __MN_WRITER_STORAGE__.save(payload);
+    if (name === "documents:load") return __MN_WRITER_STORAGE__.loadDocuments();
+    if (name === "documents:save") return __MN_WRITER_STORAGE__.saveDocuments(payload);
+    if (name === "knowledge:load") return __MN_WRITER_STORAGE__.loadKnowledge();
+    if (name === "knowledge:save") return __MN_WRITER_STORAGE__.saveKnowledge(payload);
+    if (name === "media:read") {
+      return __MN_WRITER_MEDIA__.read(payload);
+    }
+    if (name === "citekey:list") {
+      return { values: __MN_WRITER_CITEKEY__.load() };
+    }
+    if (name === "citekey:endpoint") {
+      return { endpoint: __MN_WRITER_CITEKEY__.endpoint() };
+    }
+    if (name === "citekey:index") {
+      return { index: __MN_WRITER_CITEKEY__.loadIndex() };
+    }
+    if (name === "citekey:save") {
+      var saved = __MN_WRITER_CITEKEY__.saveIndex(
+        payload && payload.values,
+        payload && payload.at
+      );
+      return { ok: saved };
+    }
+    if (name === "layout:metrics") {
+      return addon.panelBridge.safeSize() || {};
+    }
+    if (name === "layout:apply") {
+      return addon.panelBridge.layout() || {};
+    }
+    if (name === "embed:enter") {
+      return enterEmbedded(addon);
+    }
+    if (name === "embed:exit") {
+      return exitEmbedded(addon);
+    }
+    if (name === "embed:state") {
+      return {
+        mode: mode,
+        open: __MN_WRITER_EMBEDDED_VIEW__.isOpen(),
+        available: __MN_WRITER_EMBEDDED_VIEW__.hasMap(studyControllerOf(addon)),
+      };
+    }
+    if (name === "host:api") {
+      // 网页桥接口转交浮动面板代为调用。
+      var body = payload || {};
+      return proxyToPanel(addon, "host:api", body);
+    }
+    if (name === "host:reply") {
+      // 浮动面板把代理请求的结果送回来，转交给嵌入视图。
+      var reply = payload && payload.reply ? payload.reply : null;
+      if (reply && reply.id) {
+        __MN_WRITER_HOST_BRIDGE__.deliver(reply.id, reply.ok !== false, reply.result, reply.error);
+      }
+      return { ok: true };
+    }
+    if (name === "host:proxy") {
+      // 嵌入视图请求把某个网页桥接口转交浮动面板代为调用。
+      var body = payload || {};
+      if (!body.id) return { ok: false, reason: "id" };
+      var panel = addon.panelBridge.current();
+      if (!panel) return { ok: false, reason: "no-panel" };
+      try {
+        panel.post("host", {
+          action: "request",
+          request: { id: body.id, name: body.name, payload: body.payload },
+        });
+      } catch (error) {
+        return { ok: false, reason: "post" };
+      }
+      return { ok: true, pending: body.id };
+    }
+    throw new Error("未知的面板命令：" + name);
   }
-  if (name === "documents:save") {
-    return __MN_WRITER_STORAGE__.saveDocuments(payload);
+
+  /** 进入脑图区形态。 */
+  function enterEmbedded(addon) {
+    if (mode === "embedded") {
+      return { ok: true, mode: mode };
+    }
+    var study = studyControllerOf(addon);
+    if (!study) return { ok: false, reason: "context" };
+    var opened = __MN_WRITER_EMBEDDED_VIEW__.open(study, addon.mainPath);
+    __MN_WRITER_LOG__.log("打开脑图区视图 " + JSON.stringify(opened));
+    if (!opened.ok) return opened;
+    if (!addon.panelBridge.hideFloatingView()) {
+      log("隐藏浮动面板失败");
+    }
+    mode = "embedded";
+    return { ok: true, mode: mode };
   }
-  if (name === "knowledge:load") {
-    return __MN_WRITER_STORAGE__.loadKnowledge();
+
+  /** 回到浮动窗口形态。 */
+  function exitEmbedded(addon) {
+    if (mode !== "embedded") {
+      return { ok: true, mode: mode };
+    }
+    __MN_WRITER_EMBEDDED_VIEW__.close();
+    var study = studyControllerOf(addon);
+    if (study) {
+      try {
+        addon.panelBridge.showFloatingView();
+        addon.panelBridge.refresh();
+      } catch (error) {
+        log("恢复浮动面板失败 " + error);
+      }
+    }
+    mode = "floating";
+    return { ok: true, mode: mode };
   }
-  if (name === "knowledge:save") {
-    return __MN_WRITER_STORAGE__.saveKnowledge(payload);
-  }
-  if (name === "media:read") {
-    return __MN_WRITER_MEDIA__.read(payload);
-  }
-  if (name === "citekey:list") {
-    return { values: __MN_WRITER_CITEKEY__.load() };
-  }
-  if (name === "citekey:endpoint") {
-    return { endpoint: __MN_WRITER_CITEKEY__.endpoint() };
-  }
-  if (name === "citekey:index") {
-    return { index: __MN_WRITER_CITEKEY__.loadIndex() };
-  }
-  if (name === "citekey:save") {
-    var saved = __MN_WRITER_CITEKEY__.saveIndex(
-      payload && payload.values,
-      payload && payload.at
+
+  /** 创建插件实例。 */
+  function createAddon(mainPath) {
+    return JSB.defineClass(
+      "MNWriterAddon : JSExtension <UIGestureRecognizerDelegate>",
+      {
+        sceneWillConnect: function () {
+          var addon = self;
+          try {
+            __MN_WRITER_LOG__.log("原生模块已载入");
+          } catch (error) {
+            console.log("[MN Writer] 日志模块不可用：" + error);
+          }
+          addon.addonid = "top.museday.mn.writer";
+          addon.mainPath = mainPath;
+          mode = "floating";
+          addon.panelBridge = __MN_WRITER_PANEL__.create({
+            getWindow: function () {
+              return addon.window;
+            },
+            getAddon: function () {
+              return addon;
+            },
+            onMessage: function (name, payload) {
+              return handlePanelMessage(addon, name, payload);
+            },
+          });
+          addon.panelBridge.installSelectionObserver(addon);
+
+          // 嵌入视图的消息统一转到原生层处理。
+          __MN_WRITER_HOST_BRIDGE__.onMessage(function (message) {
+            if (!message) return;
+            if (message.kind === "call") {
+              // 结果由通道统一送回，这里只把处理结果交给通道。
+              return handlePanelMessage(addon, message.name, message.payload);
+            }
+            if (message.kind === "event") {
+              handlePanelMessage(addon, message.name, message.payload);
+              return;
+            }
+            if (message.kind === "ready") {
+              // 页面已就绪。
+              // 页面当时正在跳转，注入要等跳转结束，否则脚本会丢。
+              // 页面报到后稍等再注入，给页面留出完成初始化的时间。
+              NSTimer.scheduledTimerWithTimeInterval(
+                0.5,
+                false,
+                function () {
+                  __MN_WRITER_LOG__.log("准备注入垫子");
+                  __MN_WRITER_HOST_BRIDGE__.installShim();
+                },
+              );
+            }
+          });
+        },
+
+        sceneDidDisconnect: function () {
+          if (!self.panelBridge) return;
+          __MN_WRITER_EMBEDDED_VIEW__.close();
+          self.panelBridge.removeSelectionObserver(self);
+          self.panelBridge.close();
+        },
+
+        notebookWillOpen: function () {
+          if (!self.panelBridge) return;
+          var opened = self.panelBridge.open();
+          if (!opened) {
+            Application.sharedInstance().showHUD(
+              "无法打开面板，请在沉浸模式下打开，并确认模板插件名单包含 " + self.addonid,
+              self.window,
+              2,
+            );
+          }
+        },
+
+        onWriterSelectionChanged: function () {
+          if (self.panelBridge) self.panelBridge.handleSelectionChanged();
+        },
+
+        /** 顶栏拖动手势回调，位移由 DragGuard 直接改写面板视图位置。 */
+        handleWriterDrag: function (gesture) {
+          return __MN_WRITER_DRAG_GUARD__.pan(gesture);
+        },
+
+        /** 只允许从顶栏开始的手势参与识别，正文区域交给网页处理。 */
+        gestureRecognizerShouldBegin: function (gesture) {
+          return __MN_WRITER_DRAG_GUARD__.shouldBegin(gesture);
+        },
+
+        controllerWillLayoutSubviews: function (controller) {
+          if (!self.panelBridge || !self.window) return;
+          var study;
+          try {
+            study = Application.sharedInstance().studyController(self.window);
+          } catch (error) {
+            return;
+          }
+          if (controller !== study) return;
+          if (mode === "embedded") {
+            __MN_WRITER_EMBEDDED_VIEW__.layout(study);
+            return;
+          }
+          self.panelBridge.layout();
+        },
+
+        queryAddonCommandStatus: function () {
+          return {
+            image: "icon.png",
+            object: self,
+            selector: "togglePanel:",
+            checked: Boolean(self.panelBridge && self.panelBridge.isOpen()),
+          };
+        },
+
+        togglePanel: function () {
+          if (!self.panelBridge) return;
+          if (mode === "embedded") {
+            exitEmbedded(self);
+            self.panelBridge.close();
+            return;
+          }
+          self.panelBridge.toggle();
+        },
+      },
+      {},
     );
-    return { ok: saved };
   }
-  if (name === "layout:metrics") {
-    return __MN_WRITER_PANEL__.safeSize() || {};
-  }
-  if (name === "layout:apply") {
-    return __MN_WRITER_PANEL__.layout() || {};
-  }
-  throw new Error("未知的面板命令：" + name);
-}
+
+  return { create: createAddon };
+})();
 
 JSB.newAddon = function (mainPath) {
-  return JSB.defineClass("MNWriterAddon : JSExtension <UIGestureRecognizerDelegate>", {
-    sceneWillConnect: function () {
-      var addon = self;
-      addon.addonid = "top.museday.mn.writer";
-      addon.mainPath = mainPath;
-      addon.panelBridge = __MN_WRITER_PANEL__.create({
-        getWindow: function () {
-          return addon.window;
-        },
-        getAddon: function () {
-          return addon;
-        },
-        onMessage: function (name, payload) {
-          return handlePanelMessage(addon, name, payload);
-        },
-      });
-      addon.panelBridge.installSelectionObserver(addon);
-    },
-
-    sceneDidDisconnect: function () {
-      if (!self.panelBridge) return;
-      self.panelBridge.removeSelectionObserver(self);
-      self.panelBridge.close();
-    },
-
-    notebookWillOpen: function () {
-      if (!self.panelBridge) return;
-      if (!self.panelBridge.open()) {
-        Application.sharedInstance().showHUD(
-          "无法打开面板，请在沉浸模式下打开，并确认模板插件名单包含 " + self.addonid,
-          self.window,
-          2,
-        );
-      }
-    },
-
-    onWriterSelectionChanged: function () {
-      if (self.panelBridge) self.panelBridge.handleSelectionChanged();
-    },
-
-    /** 顶栏拖动手势回调，位移由 DragGuard 直接改写面板视图位置。 */
-    handleWriterDrag: function (gesture) {
-      return __MN_WRITER_DRAG_GUARD__.pan(gesture);
-    },
-
-    /** 只允许从顶栏开始的手势参与识别，正文区域交给网页处理。 */
-    gestureRecognizerShouldBegin: function (gesture) {
-      return __MN_WRITER_DRAG_GUARD__.shouldBegin(gesture);
-    },
-
-    controllerWillLayoutSubviews: function (controller) {
-      if (!self.panelBridge || !self.window) return;
-      var study;
-      try {
-        study = Application.sharedInstance().studyController(self.window);
-      } catch (error) {
-        return;
-      }
-      if (controller !== study) return;
-      self.panelBridge.layout();
-    },
-
-    queryAddonCommandStatus: function () {
-      return {
-        image: "icon.png",
-        object: self,
-        selector: "togglePanel:",
-        checked: Boolean(self.panelBridge && self.panelBridge.isOpen()),
-      };
-    },
-
-    togglePanel: function () {
-      if (!self.panelBridge) return;
-      self.panelBridge.toggle();
-    },
-  });
+  return __MN_WRITER_ADDON__.create(mainPath);
 };

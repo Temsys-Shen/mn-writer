@@ -101,6 +101,9 @@ var __MN_WRITER_PANEL__ = (function () {
       lastSelectionKey = "";
       pushSelection();
       refreshCommands();
+      // 面板重新打开时场景顶栏的状态可能已经变了，
+      // 顶栏位移的下一次校正从头算起。
+      layout.reset();
       layout.enforce();
       dragLocked = lockNativeDrag();
       startLayoutTimer();
@@ -138,7 +141,9 @@ var __MN_WRITER_PANEL__ = (function () {
         LAYOUT_INTERVAL_SECONDS,
         true,
         function () {
-          if (!__MN_WRITER_DRAG_GUARD__.dragging()) layout.enforce();
+          if (__MN_WRITER_DRAG_GUARD__.dragging()) return;
+          if (__MN_WRITER_DRAG_GUARD__.consumeMove()) layout.detach();
+          layout.enforce();
           if (!dragLocked) dragLocked = lockNativeDrag();
         },
       );
@@ -186,6 +191,55 @@ var __MN_WRITER_PANEL__ = (function () {
         panel.post(event, data);
       } catch (error) {
         console.log("[MN Writer] 推送事件失败：" + error);
+      }
+      // 嵌入态的视图也订阅同一批事件，由原生层转发。
+      if (__MN_WRITER_EMBEDDED_VIEW__ && __MN_WRITER_EMBEDDED_VIEW__.isOpen()) {
+        __MN_WRITER_HOST_BRIDGE__.post(event, data);
+      }
+    }
+
+    /**
+     * 隐藏浮动窗口。
+     *
+     * hideFloating 会触发面板清理，嵌入态下不能让浮动窗口消失，
+     * 因此只把视图设为透明，页面继续存活并代理网页桥请求。
+     */
+    function hideFloatingView() {
+      if (!panel) return false;
+      try {
+        var view = panel.view;
+        if (view) view.alpha = 0;
+      } catch (error) {
+        console.log("[MN Writer] 隐藏浮动面板失败：" + error);
+        return false;
+      }
+      return true;
+    }
+
+    /** 恢复浮动窗口的可见性。 */
+    function showFloatingView() {
+      if (!panel) return false;
+      try {
+        var view = panel.view;
+        if (view) view.alpha = 1;
+      } catch (error) {
+        console.log("[MN Writer] 恢复浮动面板失败：" + error);
+        return false;
+      }
+      return true;
+    }
+
+    /** 面板已显示时按当前形态重新摆放。 */
+    function refresh() {
+      if (!panel) return false;
+      var study = studyController();
+      if (!study) return false;
+      try {
+        panel.showFloatingInMode(study, "workspace");
+        return true;
+      } catch (error) {
+        console.log("[MN Writer] 重新摆放面板失败：" + error);
+        return false;
       }
     }
 
@@ -251,7 +305,10 @@ var __MN_WRITER_PANEL__ = (function () {
         return layout.enforce();
       },
       safeSize: safeSize,
+      hideFloatingView: hideFloatingView,
+      showFloatingView: showFloatingView,
       refreshCommands: refreshCommands,
+      refresh: refresh,
       post: post,
       pushSelection: pushSelection,
       handleSelectionChanged: handleSelectionChanged,

@@ -3,6 +3,7 @@ import { filterCards as filterCardsByQuery } from '../lib/cardSearch'
 import { loadCards, loadStudySetCards } from './cards'
 import { searchLibrary as searchLibraryInMn } from './library'
 import { callNative, nativeBridgeAvailable } from './native'
+import { hostOn } from './host'
 import {
   BridgeCallError,
   BridgeUnavailableError,
@@ -55,12 +56,10 @@ export function createBridgeAdapter(): MnAdapter {
 
   const bindEvents = () => {
     if (eventsBound) return
-    const bridge = window.mn
-    if (!bridge?.on) return
     eventsBound = true
     for (const event of LIVE_EVENTS) {
       try {
-        bridge.on(event, () => {
+        hostOn(event, () => {
           if (!live) {
             live = true
             if (connection.state === 'connected') setConnection({ ...connection, live: true })

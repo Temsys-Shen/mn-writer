@@ -36,13 +36,21 @@ const NATIVE_GLOBALS = [
   "NSNotificationCenter",
   "NSUserDefaults",
   "UIPanGestureRecognizer",
+  "UIWebView",
+  "NSURL",
+  "NSURLRequest",
   "__MN_WRITER_SELECTION__",
+  "__MN_WRITER_CARD__",
   "__MN_WRITER_STORAGE__",
   "__MN_WRITER_MEDIA__",
   "__MN_WRITER_PANEL__",
   "__MN_WRITER_LAYOUT__",
   "__MN_WRITER_CITEKEY__",
   "__MN_WRITER_DRAG_GUARD__",
+  "__MN_WRITER_LOG__",
+  "__MN_WRITER_HOST_BRIDGE__",
+  "__MN_WRITER_HOST_SHIM__",
+  "__MN_WRITER_EMBEDDED_VIEW__",
   "createPanelAddon",
   "console",
 ];
@@ -117,11 +125,15 @@ export default tseslint.config(
   {
     ignores: [
       "dist/**",
+      // 嵌入视图页面的中间产物，由构建脚本生成。
+      "embedded-dist/**",
+      "native/web-dist/**",
       "node_modules/**",
       "release/**",
       "eslint.config.*",
       "eslint/**",
       "vite.config.*",
+      "scripts/**",
     ],
   },
 

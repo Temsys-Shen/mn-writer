@@ -49,9 +49,7 @@ var __MN_WRITER_STORAGE__ = (function () {
 
   function readFile(path) {
     try {
-      var data = NSData.dataWithContentsOfFile(path);
-      if (!data) return null;
-      return String(NSString.stringWithContentsOfData(data) || "");
+      return String(NSString.stringWithContentsOfFileEncoding(path, UTF8_ENCODING) || "");
     } catch (error) {
       console.log("[MN Writer] 读取文稿文件失败：" + String(error));
       return null;
@@ -60,7 +58,7 @@ var __MN_WRITER_STORAGE__ = (function () {
 
   function writeFile(path, text) {
     try {
-      var data = NSString.stringWithString(String(text)).dataUsingEncoding(UTF8_ENCODING);
+      var data = NSData.dataWithStringEncoding(String(text), UTF8_ENCODING);
       if (!data) return false;
       return Boolean(data.writeToFileAtomically(path, true));
     } catch (error) {

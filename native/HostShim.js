@@ -1,0 +1,40 @@
+// 嵌入视图里的宿主垫子。
+//
+// 嵌入脑图区的网页视图没有 window.mn。垫子补上调用通道：
+// call 把请求交给原生层，recv 接收原生层送回的结果与事件。
+
+var __MN_WRITER_HOST_SHIM__ = [
+  '(function(){',
+  'if(window.mnwriter)return;',
+  'var listeners={};',
+  'function send(payload){',
+  '  try{',
+  '    location.href="mnwriter://m?"+encodeURIComponent(JSON.stringify(payload));',
+  '  }catch(e){',
+  '  }',
+  '}',
+  'window.mnwriter={',
+  '  call:function(id,payload){',
+  '    send({kind:"call",id:id,name:payload&&payload.name,payload:payload&&payload.payload});',
+  '  },',
+  '  ready:function(){',
+  '    send({kind:"ready"});',
+  '  },',
+  '  on:function(event,handler){',
+  '    var key=event==="reply"?"reply":event;',
+  '    listeners[key]=listeners[key]||[];',
+  '    listeners[key].push(handler);',
+  '  },',
+  '  recv:function(message){',
+  '    if(!message)return;',
+  '    if(message.event){',
+  '      var set=listeners[message.event];',
+  '      if(set)for(var i=0;i<set.length;i+=1)set[i](message.data);',
+  '      return;',
+  '    }',
+  '    var reply=listeners.reply;',
+  '    if(reply)for(var j=0;j<reply.length;j+=1)reply[j](message);',
+  '  }',
+  '};',
+  '})();',
+].join("\n");

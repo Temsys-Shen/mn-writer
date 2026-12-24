@@ -283,3 +283,31 @@ export async function loadCards(
   }
   return cards
 }
+
+/**
+ * 直读单张卡片。
+ *
+ * 嵌入脑图区的视图访问不到网页桥，读卡走代理会等满超时。
+ * 原生层能直连 MarginNote 的数据库接口，因此先用原生直读，
+ * 直读不到再回落到网页桥。
+ */
+export async function loadCardDirect(noteId: string): Promise<MnCard | null> {
+  if (!noteId) return null
+  if (nativeBridgeAvailable()) {
+    try {
+      const payload = await callNative<{ items?: NoteItem[] }>('cards:read', {
+        noteIds: [noteId],
+      })
+      const item = payload?.items?.[0]
+      if (item?.found && item.noteid) return toCard(item, undefined, undefined, {}, item.sourceAnchor?.bookmd5 ?? undefined)
+    } catch {
+      // 直读失败时回落到网页桥。
+    }
+  }
+  try {
+    const cards = await loadCards([noteId])
+    return cards[0] ?? null
+  } catch {
+    return null
+  }
+}

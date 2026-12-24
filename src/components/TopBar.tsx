@@ -8,8 +8,10 @@ import {
   Feather,
   LayoutGrid,
   Monitor,
+  Maximize2,
   Moon,
   MoreHorizontal,
+  PictureInPicture2,
   PanelLeft,
   Plus,
   RefreshCw,
@@ -43,6 +45,12 @@ interface TopBarProps {
   onDownloadJson: () => void
   onImportJson: (file: File) => void
   onOpenStats: () => void
+  /** 界面形态与切换方式。 */
+  surface: {
+    mode: 'floating' | 'embedded'
+    available: boolean
+    toggle: () => void
+  }
   refreshing: boolean
   onRefreshCards: () => void
 }
@@ -88,6 +96,7 @@ export function TopBar({
   onDownloadJson,
   onImportJson,
   onOpenStats,
+  surface,
   refreshing,
   onRefreshCards,
 }: TopBarProps) {
@@ -240,6 +249,22 @@ export function TopBar({
               </div>
             )}
           </div>
+          {surface.available && (
+            <button
+              type="button"
+              className="mn-icon-button topbar-icon"
+              onClick={surface.toggle}
+              title={surface.mode === 'embedded' ? '回到浮动窗口' : '嵌入脑图区域'}
+              aria-label={surface.mode === 'embedded' ? '回到浮动窗口' : '嵌入脑图区域'}
+              aria-pressed={surface.mode === 'embedded'}
+            >
+              {surface.mode === 'embedded' ? (
+                <PictureInPicture2 size={17} strokeWidth={1.8} />
+              ) : (
+                <Maximize2 size={17} strokeWidth={1.8} />
+              )}
+            </button>
+          )}
           <button
             type="button"
             className="mn-icon-button topbar-icon"
@@ -356,7 +381,7 @@ export function TopBar({
                   )}
                 </button>
               ))}
-              <div className="mn-card-menu-sep" />
+             <div className="mn-card-menu-sep" />
               <button
                 type="button"
                 role="menuitem"

@@ -7,6 +7,7 @@ var __MN_WRITER_DRAG_GUARD__ = (function () {
   var origin = null;
   var active = false;
   var moved = false;
+  var userMoved = false;
 
   function describe(object) {
     if (!object) return "nil";
@@ -125,6 +126,7 @@ var __MN_WRITER_DRAG_GUARD__ = (function () {
     origin = null;
     active = false;
     moved = false;
+    userMoved = false;
     if (!host || !gesture) return false;
     try {
       if (typeof host.removeGestureRecognizer === "function") {
@@ -204,6 +206,7 @@ var __MN_WRITER_DRAG_GUARD__ = (function () {
       if (Math.abs(dx) + Math.abs(dy) < MOVE_THRESHOLD) return false;
       moved = true;
     }
+    if (Math.abs(dy) >= MOVE_THRESHOLD) userMoved = true;
     var frame = read(view, "frame");
     if (!frame) return false;
     try {
@@ -254,6 +257,12 @@ var __MN_WRITER_DRAG_GUARD__ = (function () {
     attach: attach,
     detach: detach,
     shouldBegin: shouldBegin,
+    /** 自上次询问以来，作者是否拖动过面板。 */
+    consumeMove: function () {
+      if (!userMoved) return false;
+      userMoved = false;
+      return true;
+    },
     dragging: function () {
       return panGesture !== null && origin !== null;
     },

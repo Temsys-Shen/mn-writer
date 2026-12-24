@@ -10,6 +10,9 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+# 嵌入视图的页面由构建脚本生成，不入库。
+embedded-dist
+native/web-dist
 release
 *.local
 *.mnaddon

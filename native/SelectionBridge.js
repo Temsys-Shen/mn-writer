@@ -1,4 +1,15 @@
+// 选区探测。
+//
+// 读取 MarginNote 文档里的当前选区，确认能用哪些原生接口拿到选中的文字、
+// 页码与矩形，以及能不能据此创建摘录。
+
 var __MN_WRITER_SELECTION__ = (function () {
+  /** 写一行运行日志。日志模块没有载入时静默跳过。 */
+  function log(message) {
+    if (typeof __MN_WRITER_LOG__ === "undefined") return;
+    __MN_WRITER_LOG__.log(message);
+  }
+
   function arrayFromNSArray(value) {
     if (!value) return [];
     if (Array.isArray(value)) return value;
@@ -30,6 +41,53 @@ var __MN_WRITER_SELECTION__ = (function () {
     return Application.sharedInstance().studyController(window);
   }
 
+  /** 取得当前打开的文档控制器。 */
+  function documentController(context) {
+    try {
+      var controller = studyController(context);
+      if (!controller || !controller.readerController) return null;
+      return controller.readerController.currentDocumentController || null;
+    } catch (error) {
+      console.log("[MN Writer] 读取文档控制器失败：" + error);
+      return null;
+    }
+  }
+
+  /** 读取属性的值，属性被桥接成方法时调用该方法。 */
+  function member(object, name) {
+    try {
+      if (!object) return undefined;
+      var value = object[name];
+      return typeof value === "function" ? value.call(object) : value;
+    } catch (error) {
+      return undefined;
+    }
+  }
+
+  /** 把选区信息整理成可序列化的对象。 */
+  function describeSelection(context) {
+    var controller = documentController(context);
+    if (!controller) return { ok: false, reason: "no-document" };
+    var result = {
+      ok: true,
+      docMd5: member(controller, "docMd5"),
+      currPageIndex: member(controller, "currPageIndex"),
+      currPageNo: member(controller, "currPageNo"),
+      notebookId: member(controller, "notebookId"),
+      isSelectionText: member(controller, "isSelectionText"),
+      selectionText: member(controller, "selectionText"),
+    };
+    try {
+      var image = controller.imageFromSelection();
+      result.imageLength = image ? Number(image.length()) : 0;
+    } catch (error) {
+      result.imageError = String(error);
+    }
+    // 读取选区不能调用 highlightFromSelection，那个调用会真的创建摘录，
+    // 选区随即被消耗掉，随后的摘录创建必然失败。
+    return result;
+  }
+
   function selectedNoteIds(context) {
     try {
       var controller = studyController(context);
@@ -52,8 +110,68 @@ var __MN_WRITER_SELECTION__ = (function () {
     }
   }
 
+  /**
+   * 用当前选区创建摘录。
+   *
+   * 宿主自带这个能力，highlightFromSelection 会按模板配置的摘录工具流程走，
+   * 摘出来的卡带上工具配置好的标签、颜色与 AI 归属。返回值是脑图上的笔记对象。
+   */
+  function createExcerpt(context) {
+    var controller = documentController(context);
+    if (!controller) {
+      log("创建摘录失败：没有打开的文档");
+      return { ok: false, reason: "没有打开的文档" };
+    }
+    // 宿主要读当前选区才有摘录。先确认选区存在，
+    // 没有选区时不要去调用创建接口，避免把选区状态搅乱。
+    var selectionText = member(controller, "selectionText");
+    var isSelectionText = member(controller, "isSelectionText");
+    var created;
+    try {
+      created = controller.highlightFromSelection();
+    } catch (error) {
+      log("创建摘录抛错 " + error);
+      return { ok: false, reason: "摘录创建失败" };
+    }
+    if (!created) {
+      log("创建摘录失败：宿主没有返回摘录对象");
+      return { ok: false, reason: "当前没有选中的文字" };
+    }
+    var noteId = member(created, "noteId");
+    log(
+      "摘录已创建 卡片=" +
+        String(noteId) +
+        " 页码=" +
+        String(member(created, "startPage")) +
+        " 文字长度=" +
+        String(member(created, "excerptText") || "").length,
+    );
+    return {
+      ok: true,
+      noteId: noteId,
+      cardNoteId: member(created, "groupNoteId") || member(created, "originNoteId") || noteId,
+      title: member(created, "noteTitle"),
+      excerptText: member(created, "excerptText"),
+      selectionText: selectionText,
+      isSelectionText: isSelectionText,
+      originNoteId: member(created, "originNoteId"),
+      groupNoteId: member(created, "groupNoteId"),
+      startPage: member(created, "startPage"),
+      endPage: member(created, "endPage"),
+      startPos: member(created, "startPos"),
+      endPos: member(created, "endPos"),
+      notebookId: member(created, "notebookId"),
+      docMd5: member(created, "docMd5"),
+      hasExcerptSelection: member(created, "hasExcerptSelection"),
+      allText: member(created, "allNoteText"),
+    };
+  }
+
+
   return {
     arrayFromNSArray: arrayFromNSArray,
     selectedNoteIds: selectedNoteIds,
+    describeSelection: describeSelection,
+    createExcerpt: createExcerpt,
   };
 })();

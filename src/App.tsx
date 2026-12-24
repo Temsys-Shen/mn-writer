@@ -33,6 +33,9 @@ import { useSelectedCardIds } from './hooks/useSelectedCardId'
 import { useWriterDocuments } from './hooks/useWriterDocuments'
 import { useWriterEditor } from './hooks/useWriterEditor'
 import { useSnapshotSync } from './hooks/useSnapshotSync'
+import { useSurface } from './hooks/useSurface'
+import { useDropFeedback } from './hooks/useDropFeedback'
+import { useHints } from './hooks/useHints'
 import { getCardViewMode, setCardViewMode, subscribeCardView } from './lib/cardView'
 import { cardFeedbackMap, nextFeedback } from './lib/cardFeedback'
 import { cardUsageMap } from './lib/cardUsage'
@@ -42,7 +45,6 @@ import { knowledgeCountMap } from './lib/knowledge'
 import { EMPTY_DOC } from './lib/document'
 import { pinSelectedCards } from './lib/cardOrder'
 import { filterCards } from './lib/cardSearch'
-import { cardLabel } from './lib/cardSummary'
 import { jumpToOutline, jumpToPosition } from './lib/outline'
 import { subscribeRelatedCards } from './lib/relatedCardsEvent'
 import { usePanelSizeRestore } from './hooks/usePanelSizeRestore'
@@ -50,7 +52,6 @@ import { useWriterShortcuts } from './hooks/useWriterShortcuts'
 import { useWriterTheme } from './hooks/useWriterTheme'
 import { collectDocumentStats } from './lib/documentStats'
 import { isCompactLayout, watchCompactLayout } from './lib/layout'
-import { subscribeToast } from './lib/toast'
 import { getAdapter } from './mn'
 import type { MnCard, OutlineItem } from './types'
 
@@ -62,7 +63,7 @@ export default function App() {
   const [statsOpen, setStatsOpen] = useState(false)
   const [focusMode, setFocusMode] = useState(false)
   const [cardQuery, setCardQuery] = useState('')
-  const [toast, setToast] = useState<string | null>(null)
+  const { hint: toastHint, pending: pendingHint, setToast, setPending: setPendingHint } = useHints()
   const [relatedTarget, setRelatedTarget] = useState<MnCard | null>(null)
   const [assistRange, setAssistRange] = useState<AssistRange | null>(null)
   const [modelSettingsOpen, setModelSettingsOpen] = useState(false)
@@ -70,6 +71,7 @@ export default function App() {
   const [loadedRevision, setLoadedRevision] = useState(0)
 
   const adapter = useMemo(() => getAdapter(), [])
+  const surface = useSurface()
   usePanelSizeRestore()
   const cardView = useSyncExternalStore(subscribeCardView, getCardViewMode, getCardViewMode)
   const connection = useSyncExternalStore(
@@ -79,7 +81,7 @@ export default function App() {
   )
   const handleStorageFailure = useCallback(() => {
     setToast('本地存储不可用，请导出 JSON 备份')
-  }, [])
+  }, [setToast])
   const {
     documents,
     activeId,
@@ -133,13 +135,10 @@ export default function App() {
   // 编辑器实例随文稿一起重建，理由见 useWriterEditor。
   const editorDocumentId = activeId
 
-  const handleDropCard = useCallback((card: MnCard, count: number) => {
-    recordCardUseRef.current(card.id)
-    const label = cardLabel(card)
-    setToast(
-      count > 1 ? `已插入「${label}」，正文共有 ${count} 处引用` : `已插入「${label}」`,
-    )
-  }, [])
+  const { onDropCard: handleDropCard, onDropExcerpt: handleDropExcerpt } = useDropFeedback({
+    onRecordUse: (cardId) => recordCardUseRef.current(cardId),
+    onToast: setToast,
+  })
 
   const handleEditorUpdate = useCallback((current: Editor) => {
     scheduleSaveRef.current(current.getJSON(), !current.isFocused)
@@ -152,6 +151,9 @@ export default function App() {
     documentId: editorDocumentId,
     editable: Boolean(activeDocument),
     onDropCard: handleDropCard,
+    onDropExcerpt: handleDropExcerpt,
+    onDropPending: setPendingHint,
+    onDropError: (message) => setToast(message),
     onUpdate: handleEditorUpdate,
   })
 
@@ -305,16 +307,7 @@ export default function App() {
     [feedback, setCardFeedback],
   )
 
-  useEffect(() => subscribeToast(setToast), [])
-
   useEffect(() => subscribeRelatedCards(setRelatedTarget), [])
-
-  useEffect(() => {
-    if (!toast) return
-    const timer = window.setTimeout(() => setToast(null), 1800)
-    return () => window.clearTimeout(timer)
-  }, [toast])
-
   const recordUse = useCallback((cardId: string) => {
     recordCardUseRef.current(cardId)
   }, [])
@@ -396,6 +389,7 @@ export default function App() {
     focusMode,
     onOpenPicker: () => setPickerOpen(true),
     onToggleFocus: () => setFocusMode((value) => !value),
+    onToggleSurface: surface.toggle,
     onSave: () => {
       setToast(flushSave() ? '文稿已保存到本地' : '保存失败，请导出 JSON 备份')
     },
@@ -483,6 +477,7 @@ export default function App() {
             onDownloadJson={downloadJson}
             onImportJson={importJson}
             onOpenStats={() => setStatsOpen(true)}
+            surface={surface}
             refreshing={refreshing}
             onRefreshCards={() => void refreshAllCards()}
           />
@@ -574,7 +569,8 @@ export default function App() {
 
       <FootnoteDialog />
 
-      {toast && <div className="toast">{toast}</div>}
+      {pendingHint && <div className="toast is-pending">{pendingHint}</div>}
+      {toastHint && <div className="toast">{toastHint}</div>}
 
       <ResizeGrip />
     </div>

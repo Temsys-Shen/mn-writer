@@ -11,7 +11,10 @@ import { useEditor } from '@tiptap/react'
 import { useEffect, useRef } from 'react'
 import { takeDraggedCard } from '../editor/dragCard'
 import { insertCardBlock } from '../editor/insertCard'
+import { canAcceptDrop, parseDrop } from '../editor/dropPayload'
 import { countInsertedCards } from '../lib/inserted'
+import { loadCardDirect } from '../mn/cards'
+import { createExcerptFromSelection, loadExcerptCard } from '../mn/excerpts'
 import type { MnCard } from '../types'
 
 interface WriterEditorOptions {
@@ -23,9 +26,23 @@ interface WriterEditorOptions {
   editable: boolean
   /** 卡片被拖入正文。 */
   onDropCard: (card: MnCard, count: number) => void
+  /** 文档选区被拖入正文，摘录已经创建。 */
+  onDropExcerpt: (card: MnCard) => void
+  /** 摘录创建与读卡期间的状态提示。 */
+  onDropPending?: (message: string | null) => void
+  /** 拖入失败时的提示。 */
+  onDropError: (message: string) => void
   /** 正文发生变化。 */
   onUpdate: (editor: Editor) => void
 }
+
+/**
+ * 等待提示的最长停留时间。
+ *
+ * 宿主长时间不回应时，等待提示不能一直挂着，
+ * 否则用户看不到后续的错误提示。
+ */
+const PENDING_TIMEOUT = 20_000
 
 export function useWriterEditor({
   extensions,
@@ -33,9 +50,15 @@ export function useWriterEditor({
   documentId,
   editable,
   onDropCard,
+  onDropExcerpt,
+  onDropPending,
+  onDropError,
   onUpdate,
 }: WriterEditorOptions) {
   const dropRef = useRef(onDropCard)
+  const excerptRef = useRef(onDropExcerpt)
+  const pendingRef = useRef(onDropPending)
+  const errorRef = useRef(onDropError)
   const updateRef = useRef(onUpdate)
   const editorRef = useRef<Editor | null>(null)
 
@@ -43,8 +66,72 @@ export function useWriterEditor({
     dropRef.current = onDropCard
   }, [onDropCard])
   useEffect(() => {
+    excerptRef.current = onDropExcerpt
+  }, [onDropExcerpt])
+  useEffect(() => {
+    pendingRef.current = onDropPending
+  }, [onDropPending])
+  useEffect(() => {
+    errorRef.current = onDropError
+  }, [onDropError])
+  useEffect(() => {
     updateRef.current = onUpdate
   }, [onUpdate])
+
+  /** 把拖入的内容放到正文里。 */
+  const insertDroppedPayload = async (
+    current: Editor,
+    position: number,
+    payload: ReturnType<typeof parseDrop>,
+  ): Promise<void> => {
+    if (!payload) return
+    try {
+      if (payload.kind === 'card') {
+        const card = await loadCardDirect(payload.cardId)
+        if (!card) {
+          errorRef.current('找不到这张卡片')
+          return
+        }
+        if (!insertCardBlock(current, card, position)) return
+        const count = countInsertedCards(current.getJSON()).get(card.id) ?? 1
+        dropRef.current(card, count)
+        return
+      }
+      // 文档选区与图片都走摘录，由宿主创建摘录并带出图片。
+      // 摘录创建与卡片读回要等待宿主，等待期间先告知用户。
+      // 等待提示带兜底超时，宿主长时间不回应时提示自行撤掉。
+      let settled = false
+      const timer = window.setTimeout(() => {
+        if (settled) return
+        settled = true
+        pendingRef.current?.(null)
+      }, PENDING_TIMEOUT)
+      const finishPending = () => {
+        if (settled) return
+        settled = true
+        window.clearTimeout(timer)
+        pendingRef.current?.(null)
+      }
+      pendingRef.current?.('正在创建摘录…')
+      const excerpt = await createExcerptFromSelection()
+      if (!excerpt.ok || !excerpt.cardId) {
+        finishPending()
+        errorRef.current(excerpt.reason ?? '摘录创建失败')
+        return
+      }
+      const card = await loadExcerptCard(excerpt.cardId, excerpt.text ?? '')
+      finishPending()
+      if (!card) {
+        errorRef.current('摘录已创建，但读不到卡片内容')
+        return
+      }
+      if (!insertCardBlock(current, card, position)) return
+      excerptRef.current(card)
+    } catch (error) {
+      pendingRef.current?.(null)
+      errorRef.current(error instanceof Error ? error.message : String(error))
+    }
+  }
 
   const editor = useEditor(
     {
@@ -55,17 +142,46 @@ export function useWriterEditor({
           class: 'mn-editor',
           spellcheck: 'true',
         },
+        handleDOMEvents: {
+          dragover: (_view, event) => {
+            const transfer = (event as DragEvent).dataTransfer
+            if (!transfer || !canAcceptDrop(transfer)) return false
+            // 悬停时提示可以放入，插入位置由落点决定。
+            event.preventDefault()
+            if (transfer.dropEffect) transfer.dropEffect = 'copy'
+            _view.dom.classList.add('is-drop-target')
+            return false
+          },
+          dragleave: (view) => {
+            view.dom.classList.remove('is-drop-target')
+            return false
+          },
+        },
         handleDrop: (view, event) => {
-          const card = takeDraggedCard()
-          if (!card) return false
           const current = editorRef.current
           if (!current) return false
+          const transfer = event.dataTransfer
+          if (!transfer) return false
           const coords = view.posAtCoords({ left: event.clientX, top: event.clientY })
           const position = coords?.pos ?? view.state.doc.content.size
-          if (!insertCardBlock(current, card, position)) return false
-          const count = countInsertedCards(current.getJSON()).get(card.id) ?? 1
-          dropRef.current(card, count)
+
+          // 侧栏卡片走内存里的记录。
+          const dragged = takeDraggedCard()
+          if (dragged) {
+            if (!insertCardBlock(current, dragged, position)) return false
+            const count = countInsertedCards(current.getJSON()).get(dragged.id) ?? 1
+            dropRef.current(dragged, count)
+            event.preventDefault()
+            return true
+          }
+
+          const payload = parseDrop(transfer)
+          if (!payload) return false
           event.preventDefault()
+          view.dom.classList.remove('is-drop-target')
+
+          // 读卡与创建摘录要等待宿主响应，放到后台完成。
+          void insertDroppedPayload(current, position, payload)
           return true
         },
       },
