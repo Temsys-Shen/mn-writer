@@ -1,5 +1,5 @@
 /**
- * 写作台快捷键。
+ * MN Writer快捷键。
  *
  * macOS 使用 ⌘，Windows 使用 Ctrl。
  */

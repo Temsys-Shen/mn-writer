@@ -6,7 +6,7 @@
  *
  * 中文按词切分，不用滑动的字串窗口。窗口会切出「规矩与信任如」这类
  * 跨词碎片，碎片进入术语表以后，助手会跟着学这些写法。
- * 写作台的界面用语不计入术语。
+ * MN Writer的界面用语不计入术语。
  */
 
 import { conceptWords, isGeneric } from './conceptWords'

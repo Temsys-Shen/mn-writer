@@ -2,7 +2,7 @@
  * 资料库检索。
  *
  * MarginNote 的 `/search` 接口在整个资料库里匹配卡片、学习集与文档。
- * 这里只取卡片与文献两类匹配，供写作台把学习集之外的材料带进写作过程。
+ * 这里只取卡片与文献两类匹配，供MN Writer把学习集之外的材料带进写作过程。
  */
 
 import type { LibraryDocumentHit, LibraryNoteHit, LibrarySearchResult } from '../types'

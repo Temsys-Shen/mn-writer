@@ -460,7 +460,7 @@ export default function App() {
   /** 形态未确定时不渲染具体布局，避免出现浮动窗口与嵌入形态交替闪烁的中间状态。 */
   if (!surface.ready) {
     return (
-      <div className="app-boot" role="status" aria-live="polite" aria-label="正在准备写作台">
+      <div className="app-boot" role="status" aria-live="polite" aria-label="正在准备MN Writer">
         <span className="app-boot-spinner" aria-hidden="true" />
       </div>
     )

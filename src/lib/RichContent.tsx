@@ -48,7 +48,7 @@ const ALLOWED_URI_REGEXP = /^(?:blob:|data:image\/|https?:\/\/)/i
  * 渲染卡片自带的 HTML。
  *
  * Zotero Connect 的卡片使用 `<z>` 作为标签样式，这里统一替换为 span；
- * 样式属性与脚本都会被过滤，避免卡片内容影响写作台本身。
+ * 样式属性与脚本都会被过滤，避免卡片内容影响MN Writer本身。
  */
 export function sanitizeCardHtml(html: string): string {
   const normalized = String(html ?? '')

@@ -20,7 +20,7 @@ export function createSeedDocument(): WriterDocument {
   const now = Date.now()
   return {
     id: 'doc-welcome',
-    title: '写作台使用指南',
+    title: 'MN Writer使用指南',
     content: demoContent,
     createdAt: now,
     updatedAt: now,

@@ -33,7 +33,7 @@ const segmenter = createSegmenter()
 /** 以虚词结尾的词多为跨词碎片，例如「中的」「研究中的」。 */
 const STOP_SUFFIX = /[的了和是在有与等这那就都而及或也]$/
 
-/** 写作台界面与卡片元数据里的词，不参与概念扩展。 */
+/** MN Writer界面与卡片元数据里的词，不参与概念扩展。 */
 const META_WORDS = new Set([
   '卡片',
   '摘录',
