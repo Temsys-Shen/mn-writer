@@ -8,7 +8,9 @@ import {
   loadDocuments,
   persistActiveId,
   persistDocuments,
+  reloadStorage,
 } from '../lib/storage'
+import { hostOn } from '../mn/host'
 import type { WriterDocument } from '../types'
 
 export type SaveState = 'saved' | 'saving' | 'idle' | 'error'
@@ -266,6 +268,34 @@ export function useWriterDocuments(onStorageFailure: () => void) {
     [activeDocumentId],
   )
 
+  /**
+   * 重新读取另一侧改过的文稿。
+   *
+   * 浮动窗口与脑图区视图是两份页面。另一侧保存之后，
+   * 本侧要重新读取，否则界面停在旧内容，
+   * 下次保存时还会用旧内容覆盖对方的修改。
+   */
+  const reload = useCallback(() => {
+    // 本侧还有没写盘的内容时先写盘，避免重读把刚写的丢掉。
+    const content = pendingContent.current
+    if (content && activeDocumentId) {
+      pendingContent.current = null
+      commitContent(content)
+    }
+    void reloadStorage().then(() => {
+      const next = loadDocuments()
+      documentsRef.current = next
+      persistedRef.current = JSON.stringify(next)
+      setDocuments(next)
+      setActiveId((current) => (next.some((doc) => doc.id === current) ? current : (next[0]?.id ?? '')))
+    })
+  }, [activeDocumentId, commitContent])
+
+  // 另一侧保存之后，原生层会通知本侧重读。
+  useEffect(() => {
+    return hostOn('documents-changed', () => reload())
+  }, [reload])
+
   return {
     documents,
     activeId,
@@ -275,6 +305,7 @@ export function useWriterDocuments(onStorageFailure: () => void) {
     saveState,
     flushSave,
     scheduleSave,
+    reload,
     selectDocument,
     newDocument,
     importDocument,

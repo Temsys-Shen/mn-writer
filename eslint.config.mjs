@@ -31,6 +31,7 @@ const NATIVE_GLOBALS = [
   "Database",
   "NSData",
   "NSFileManager",
+  "NSFileHandle",
   "NSString",
   "NSTimer",
   "NSNotificationCenter",

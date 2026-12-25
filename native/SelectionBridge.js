@@ -10,6 +10,23 @@ var __MN_WRITER_SELECTION__ = (function () {
     __MN_WRITER_LOG__.log(message);
   }
 
+  /**
+   * 把媒体清单拆成哈希。
+   *
+   * 清单里每项是一个哈希，项与项之间用连字符分隔，每项末尾也带一个连字符。
+   */
+  function mediaPartsOf(note) {
+    var list = String(member(note, "mediaList") || "");
+    if (!list) return [];
+    var result = [];
+    var segments = list.split("-");
+    for (var index = 0; index < segments.length; index += 1) {
+      var hash = segments[index].trim();
+      if (hash) result.push(hash);
+    }
+    return result;
+  }
+
   function arrayFromNSArray(value) {
     if (!value) return [];
     if (Array.isArray(value)) return value;
@@ -126,6 +143,14 @@ var __MN_WRITER_SELECTION__ = (function () {
     // 没有选区时不要去调用创建接口，避免把选区状态搅乱。
     var selectionText = member(controller, "selectionText");
     var isSelectionText = member(controller, "isSelectionText");
+    // 选区图片要在创建摘录之前读。创建摘录之后选区随即消失，
+    // 那时再读就取不到图片了。
+    var selectionImage = null;
+    try {
+      selectionImage = controller.imageFromSelection();
+    } catch (error) {
+      log("选区图片读取失败 " + String(error));
+    }
     var created;
     try {
       created = controller.highlightFromSelection();
@@ -141,6 +166,14 @@ var __MN_WRITER_SELECTION__ = (function () {
     log(
       "摘录已创建 卡片=" +
         String(noteId) +
+        " 媒体项数=" +
+        mediaPartsOf(created).length +
+        " 选区图片长度=" +
+        (selectionImage ? Number(selectionImage.length()) : 0),
+    );
+    log(
+      "摘录已创建 卡片=" +
+        String(noteId) +
         " 页码=" +
         String(member(created, "startPage")) +
         " 文字长度=" +
@@ -150,6 +183,9 @@ var __MN_WRITER_SELECTION__ = (function () {
       ok: true,
       noteId: noteId,
       cardNoteId: member(created, "groupNoteId") || member(created, "originNoteId") || noteId,
+      // 这张卡是摘录。原样传给页面，页面据此判断卡片类型，
+      // 不再靠有没有摘录文字来推断，纯图片摘录同样是摘录卡。
+      isExcerpt: true,
       title: member(created, "noteTitle"),
       excerptText: member(created, "excerptText"),
       selectionText: selectionText,

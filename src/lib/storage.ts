@@ -10,8 +10,6 @@ export const STORAGE_KEYS = {
   theme: 'mn-writer:theme:v1',
   cardView: 'mn-writer:card-view:v1',
   panelSize: 'mn-writer:panel-size',
-  llmEndpoint: 'mn-writer:llm-endpoint:v1',
-  llmModel: 'mn-writer:llm-model:v1',
   knowledge: 'mn-writer:knowledge:v1',
 } as const
 
@@ -21,8 +19,6 @@ const PREFERENCE_KEYS = [
   STORAGE_KEYS.theme,
   STORAGE_KEYS.cardView,
   STORAGE_KEYS.panelSize,
-  STORAGE_KEYS.llmEndpoint,
-  STORAGE_KEYS.llmModel,
 ]
 const DOCS_KEY = STORAGE_KEYS.documents
 const ACTIVE_KEY = STORAGE_KEYS.activeId
@@ -33,6 +29,27 @@ export type ThemeMode = 'light' | 'dark' | 'system'
 
 let cache: Map<string, string> | null = null
 let bootstrapTask: Promise<void> | null = null
+
+/** 还没完成的写入任务。形态切换前要等这些任务结束。 */
+const pendingWrites = new Set<Promise<unknown>>()
+
+/** 记下一项写入任务，完成后自动移出。 */
+function trackWrite(task: Promise<unknown>): void {
+  pendingWrites.add(task)
+  void task.finally(() => pendingWrites.delete(task))
+}
+
+/**
+ * 等全部写入任务结束。
+ *
+ * 形态切换会打开另一份页面，那份页面从存储读数据。
+ * 本侧的写入还没落盘时那份页面读到的就是旧内容。
+ */
+export async function flushStorage(): Promise<void> {
+  while (pendingWrites.size > 0) {
+    await Promise.allSettled([...pendingWrites])
+  }
+}
 
 function readLocalValue(key: string): string | null {
   try {
@@ -53,7 +70,7 @@ function writeLocalValue(key: string, value: string | null): void {
 
 function writeNativeValue(key: string, value: string | null): void {
   if (!nativeBridgeAvailable()) return
-  void callNative('storage:save', { key, value }).catch(() => undefined)
+  trackWrite(callNative('storage:save', { key, value }).catch(() => undefined))
 }
 
 /**
@@ -118,6 +135,18 @@ export function bootstrapStorage(): Promise<void> {
   return bootstrapTask
 }
 
+/**
+ * 重新读取全部数据。
+ *
+ * 浮动窗口与脑图区视图是两份页面，各有一份内存状态。
+ * 一侧改了数据，另一侧要重新读取才看得到，
+ * 否则那一侧保存时会用自己过期的内容覆盖对方的修改。
+ */
+export function reloadStorage(): Promise<void> {
+  bootstrapTask = null
+  return bootstrapStorage()
+}
+
 export function readStoredValue(key: string): string | null {
   return cache?.get(key) ?? null
 }
@@ -164,10 +193,12 @@ export function persistDocuments(documents: WriterDocument[]): boolean {
     const value = JSON.stringify(documents)
     if (nativeBridgeAvailable()) {
       // 文稿写入应用文档目录下的文件，不占用 NSUserDefaults。
-      void callNative('documents:save', { value }).catch(() => {
-        // 文件写入失败时退到浏览器本地存储，避免丢失已写内容。
-        writeLocalValue(DOCS_KEY, value)
-      })
+      trackWrite(
+        callNative('documents:save', { value }).catch(() => {
+          // 文件写入失败时退到浏览器本地存储，避免丢失已写内容。
+          writeLocalValue(DOCS_KEY, value)
+        }),
+      )
       return true
     }
     return writeStoredValue(DOCS_KEY, value)
@@ -206,10 +237,12 @@ export function persistKnowledgeStore(store: KnowledgeStore): boolean {
   const value = JSON.stringify(store)
   if (cache) cache.set(KNOWLEDGE_KEY, value)
   if (nativeBridgeAvailable()) {
-    void callNative('knowledge:save', { value }).catch(() => {
-      // 文件写入失败时退回浏览器本地存储，避免丢失记录。
-      writeLocalValue(KNOWLEDGE_KEY, value)
-    })
+    trackWrite(
+      callNative('knowledge:save', { value }).catch(() => {
+        // 文件写入失败时退回浏览器本地存储，避免丢失记录。
+        writeLocalValue(KNOWLEDGE_KEY, value)
+      }),
+    )
     return true
   }
   writeLocalValue(KNOWLEDGE_KEY, value)

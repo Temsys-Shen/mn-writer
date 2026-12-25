@@ -1,5 +1,6 @@
 import type { MnMedia } from '../types'
 import { callNative, nativeBridgeAvailable } from './native'
+import { hasNativeBridge } from './host'
 
 const BRIDGE_BASE = '/bridge/v1'
 const MEDIA_TIMEOUT = 15_000
@@ -62,10 +63,13 @@ export async function resolveMediaUrl(noteId: string, media: MnMedia): Promise<s
   if (cached) return cached
   if (failedKeys.has(key)) return null
 
-  const url = media.contentId
+  // 嵌入脑图区的视图访问不到网页桥，内容接口必然不可达，
+  // 等它超时会白白拖慢十几秒，因此这种环境直接按哈希取回。
+  const bridgeReachable = hasNativeBridge()
+  const url = media.contentId && bridgeReachable
     ? (await fetchContentUrl(noteId, media.contentId)) ??
       (await fetchHashUrl({ ...media, hash: media.hash ?? media.contentId }))
-    : await fetchHashUrl(media)
+    : await fetchHashUrl({ ...media, hash: media.hash ?? media.contentId })
   if (!url) {
     failedKeys.add(key)
     return null

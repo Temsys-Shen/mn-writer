@@ -4,6 +4,8 @@ import { readMediaRefs } from '../lib/htmlText'
 export interface MediaPart {
   index?: number
   contentId?: string
+  /** 媒体哈希。原生直读时给出，页面据此按哈希取回字节。 */
+  hash?: string
   kind?: string
   mimeType?: string
   text?: string
@@ -103,7 +105,7 @@ export function collectMedia(parts: MediaPart[] | undefined, texts: string[]): C
     const ownRefs = readMediaRefs(`${part.text ?? ''}\n${part.ocrText ?? ''}`)
     const media: MnMedia = {
       contentId: part.contentId,
-      hash: ownRefs[0]?.hash ?? takeRef(part)?.hash,
+      hash: ownRefs[0]?.hash ?? takeRef(part)?.hash ?? part.hash,
       kind,
       mimeType,
       alt: readAlt(part, kind),

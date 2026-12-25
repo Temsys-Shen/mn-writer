@@ -88,7 +88,7 @@ var __MN_WRITER_ADDON__ = (function () {
     if (name === "cards:read") {
       // 直读卡片，绕开网页桥代理。
       var body2 = payload || {};
-      return __MN_WRITER_CARD__.readCards(body2.noteIds);
+      return __MN_WRITER_CARD__.readCards(body2.noteIds, body2.isExcerpt === true);
     }
     if (name === "storage:load") {
       var keys = payload && Array.isArray(payload.keys) ? payload.keys : [];
@@ -183,6 +183,10 @@ var __MN_WRITER_ADDON__ = (function () {
       log("隐藏浮动面板失败");
     }
     mode = "embedded";
+    // 形态切换之后，两侧页面各有一份内存状态。
+    // 通知存活的那一侧重读，避免它停在旧内容上，
+    // 下次保存时用旧内容覆盖这边的修改。
+    addon.panelBridge.post("documents-changed", { at: Date.now() });
     return { ok: true, mode: mode };
   }
 
@@ -202,6 +206,9 @@ var __MN_WRITER_ADDON__ = (function () {
       }
     }
     mode = "floating";
+    // 脑图区视图即将关闭，它的修改留在存储里，
+    // 浮动窗口要重读才看得到。
+    addon.panelBridge.post("documents-changed", { at: Date.now() });
     return { ok: true, mode: mode };
   }
 

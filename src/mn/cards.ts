@@ -291,12 +291,13 @@ export async function loadCards(
  * 原生层能直连 MarginNote 的数据库接口，因此先用原生直读，
  * 直读不到再回落到网页桥。
  */
-export async function loadCardDirect(noteId: string): Promise<MnCard | null> {
+export async function loadCardDirect(noteId: string, isExcerpt = false): Promise<MnCard | null> {
   if (!noteId) return null
   if (nativeBridgeAvailable()) {
     try {
       const payload = await callNative<{ items?: NoteItem[] }>('cards:read', {
         noteIds: [noteId],
+        isExcerpt,
       })
       const item = payload?.items?.[0]
       if (item?.found && item.noteid) return toCard(item, undefined, undefined, {}, item.sourceAnchor?.bookmd5 ?? undefined)

@@ -3,23 +3,20 @@ import { EditorContent, useEditorState } from '@tiptap/react'
 import { Square } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { BubbleToolbar } from './components/BubbleToolbar'
-import { AssistantPanel, type AssistRange } from './components/AssistantPanel'
 import { CardPicker } from './components/CardPicker'
 import { CrossRefPicker } from './components/CrossRefPicker'
 import { FootnoteDialog } from './components/FootnoteDialog'
 import { ParagraphSurface } from './components/ParagraphSurface'
 import { RelatedCardsDialog } from './components/RelatedCardsDialog'
-import { ModelSettingsDialog } from './components/ModelSettingsDialog'
 import { ResizeGrip } from './components/ResizeGrip'
 import { Sidebar } from './components/Sidebar'
-import { StatsPanel } from './components/StatsPanel'
 import { TopBar } from './components/TopBar'
+import { StatsPanel } from './components/StatsPanel'
 import { citationPluginKey, selectCitation } from './editor/citationPlugin'
 import { setCitationCards } from './editor/citationRegistry'
-import { loadDocumentContent } from './editor/documentLoad'
 import { createExtensions } from './editor/extensions'
 import { registerSlashActions, slashActions } from './editor/slashActions'
-import { useCrossRefTargets, useDocumentInsertions } from './hooks/useDocumentInsertions'
+import { useDocumentInsertions } from './hooks/useDocumentInsertions'
 import { useDocumentExport } from './hooks/useDocumentExport'
 import { useCardLibrary } from './hooks/useCardLibrary'
 import { useCardRefresh } from './hooks/useCardRefresh'
@@ -36,6 +33,11 @@ import { useSnapshotSync } from './hooks/useSnapshotSync'
 import { useSurface } from './hooks/useSurface'
 import { useDropFeedback } from './hooks/useDropFeedback'
 import { useHints } from './hooks/useHints'
+import { useSurfaceGuard } from './hooks/useSurfaceGuard'
+import { useDocumentLoad } from './hooks/useDocumentLoad'
+import { useEditorCrossReference } from './hooks/useEditorCrossReference'
+import { useEmbeddedPanels } from './hooks/useEmbeddedPanels'
+import { EmbeddedPanels } from './components/EmbeddedPanels'
 import { getCardViewMode, setCardViewMode, subscribeCardView } from './lib/cardView'
 import { cardFeedbackMap, nextFeedback } from './lib/cardFeedback'
 import { cardUsageMap } from './lib/cardUsage'
@@ -50,7 +52,6 @@ import { subscribeRelatedCards } from './lib/relatedCardsEvent'
 import { usePanelSizeRestore } from './hooks/usePanelSizeRestore'
 import { useWriterShortcuts } from './hooks/useWriterShortcuts'
 import { useWriterTheme } from './hooks/useWriterTheme'
-import { collectDocumentStats } from './lib/documentStats'
 import { isCompactLayout, watchCompactLayout } from './lib/layout'
 import { getAdapter } from './mn'
 import type { MnCard, OutlineItem } from './types'
@@ -65,13 +66,12 @@ export default function App() {
   const [cardQuery, setCardQuery] = useState('')
   const { hint: toastHint, pending: pendingHint, setToast, setPending: setPendingHint } = useHints()
   const [relatedTarget, setRelatedTarget] = useState<MnCard | null>(null)
-  const [assistRange, setAssistRange] = useState<AssistRange | null>(null)
-  const [modelSettingsOpen, setModelSettingsOpen] = useState(false)
-  /** 文稿内容装载完成的次数，文稿切换后旧快照需要重新补齐。 */
-  const [loadedRevision, setLoadedRevision] = useState(0)
 
   const adapter = useMemo(() => getAdapter(), [])
-  const surface = useSurface()
+  // 形态切换会打开另一份页面，切换前要把本侧没写盘的内容写盘。
+  const { guard: guardSurface, bind: bindFlushSave } = useSurfaceGuard()
+  const surface = useSurface(guardSurface)
+  const panels = useEmbeddedPanels()
   usePanelSizeRestore()
   const cardView = useSyncExternalStore(subscribeCardView, getCardViewMode, getCardViewMode)
   const connection = useSyncExternalStore(
@@ -103,7 +103,8 @@ export default function App() {
   const scheduleSaveRef = useRef<(content: JSONContent, quiet?: boolean) => void>(() => undefined)
   useEffect(() => {
     scheduleSaveRef.current = scheduleSave
-  }, [scheduleSave])
+    bindFlushSave(flushSave)
+  }, [bindFlushSave, flushSave, scheduleSave])
 
   /** 卡片在历次写作中的使用记录。 */
   const { store: knowledge, record: recordKnowledge } = useKnowledge()
@@ -170,18 +171,7 @@ export default function App() {
     scheduleDerivedStateRef.current = scheduleDerivedState
   }, [scheduleDerivedState])
 
-  /** 可被交叉引用的目标，随正文变化更新。 */
-  const crossRefDoc = useEditorState({
-    editor,
-    selector: ({ editor: current }) => (current ? current.getJSON() : null),
-  })
-  const crossRefTargets = useCrossRefTargets(crossRefDoc)
-
-  /** 文稿统计数据，供统计面板展示。 */
-  const stats = useMemo(() => {
-    if (!crossRefDoc) return collectDocumentStats({ type: 'doc', content: [] })
-    return collectDocumentStats(crossRefDoc)
-  }, [crossRefDoc])
+  const { crossRefTargets, stats } = useEditorCrossReference(editor)
 
   const {
     crossRefOpen,
@@ -200,23 +190,13 @@ export default function App() {
     })
   }, [requestFootnote, setCrossRefOpen])
 
-  // 编辑器实例随文稿重建，装载内容由实例的初始内容完成。
-  // 这里按编辑器实例记录已装载的文稿，避免同一实例重复装载。
-  const loadedEditorRef = useRef<{ editor: Editor; documentId: string } | null>(null)
-  useEffect(() => {
-    if (!editor) return
-    if (loadedEditorRef.current?.editor === editor) return
-    loadedEditorRef.current = { editor, documentId: activeId }
-    const document = getDocument(activeId)
-    if (!document) return
-    const timer = window.setTimeout(() => {
-      // 装载文稿属于结构替换，不进入撤销栈，也不触发自动保存。
-      loadDocumentContent(editor, document.content)
-      syncDerivedState(editor)
-      setLoadedRevision((value) => value + 1)
-    }, 0)
-    return () => window.clearTimeout(timer)
-  }, [activeId, editor, getDocument, syncDerivedState])
+  /** 装载当前文稿的正文。 */
+  const loadedRevision = useDocumentLoad({
+    editor,
+    activeId,
+    getDocument,
+    syncDerivedState,
+  })
 
   /** 学习集里的卡片。 */
   const {
@@ -353,12 +333,6 @@ export default function App() {
     [selectDocument],
   )
 
-  const handleNewDocument = useCallback(() => {
-    newDocument()
-    setSidebarTab('docs')
-    if (isCompactLayout()) setSidebarOpen(false)
-  }, [newDocument])
-
   const toggleCardView = useCallback(() => {
     setCardViewMode(getCardViewMode() === 'compact' ? 'full' : 'compact')
   }, [])
@@ -398,50 +372,104 @@ export default function App() {
   /** 在 MarginNote 的脑图里定位到指定卡片。 */
   const focusCard = useCardFocus(adapter, setToast)
 
+  const embedded = surface.mode === 'embedded'
+
+
+
+    /** 顶栏。两种形态共用。 */
+  const topbarContent = (
+    <TopBar
+        compact={embedded}
+        title={activeDocument?.title ?? ''}
+        onTitleChange={renameDocument}
+        hasDocument={Boolean(activeDocument)}
+        saveState={saveState}
+        editor={editor}
+        theme={theme}
+        cardView={cardView}
+        hasCards={insertedCounts.size > 0}
+        sidebarOpen={embedded ? panels.expanded === 'sidebar' : sidebarOpen}
+        onToggleSidebar={() => {
+          autoClosedRef.current = false
+          if (embedded) {
+            panels.toggle('sidebar')
+            return
+          }
+          setSidebarOpen((value) => !value)
+        }}
+        onOpenPicker={() => setPickerOpen(true)}
+        onToggleFocus={() => setFocusMode((value) => !value)}
+        onToggleCardView={toggleCardView}
+        onThemeChange={setTheme}
+        onCopyMarkdown={copyMarkdown}
+        onDownloadMarkdown={downloadMarkdown}
+        onDownloadJson={downloadJson}
+        onImportJson={importJson}
+        onOpenStats={() => setStatsOpen(true)}
+        surface={surface}
+        refreshing={refreshing}
+        onRefreshCards={() => void refreshAllCards()}
+    />
+  )
+
+  const sidebarContent = (
+    <Sidebar
+      tab={sidebarTab}
+      onTabChange={setSidebarTab}
+      documents={documents}
+      activeId={activeId}
+      cards={cards}
+      insertedCounts={insertedCounts}
+      cardQuery={cardQuery}
+      loadingCards={loadingCards}
+      outline={outline}
+      coverage={coverage}
+      claimCounts={claimIndex.counts}
+      claimTotal={claimIndex.total}
+      connection={connection}
+      onRetryConnection={() => void refreshCards()}
+      onSelectDocument={handleSelectDocument}
+      onNewDocument={newDocument}
+      onDeleteDocument={deleteDocument}
+      onCardQuery={setCardQuery}
+      onInsertCard={insertCard}
+      onSelectOutline={selectOutline}
+      onClose={() => (embedded ? panels.collapseAll() : setSidebarOpen(false))}
+      selectedCardIds={selectedCardIds}
+      context={context}
+      relatedHits={relatedHits}
+      associations={associations}
+      citationIndex={citationIndex}
+      cardUsage={usage}
+      knowledge={knowledge}
+      cardFeedback={feedback}
+      glossary={glossary}
+      library={library}
+      suggest={suggest}
+      onFocusCard={focusCard}
+      onSearchLibrary={onSearchLibrary}
+      onFocusNote={onFocusNote}
+      onInsertNote={onInsertNote}
+      onOpenDocument={onOpenDocument}
+      onSelectCitation={handleSelectCitation}
+    />
+  )
+
+
+
+  /** 形态未确定时不渲染具体布局，避免出现浮动窗口与嵌入形态交替闪烁的中间状态。 */
+  if (!surface.ready) {
+    return (
+      <div className="app-boot" role="status" aria-live="polite" aria-label="正在准备写作台">
+        <span className="app-boot-spinner" aria-hidden="true" />
+      </div>
+    )
+  }
   return (
     <div className={`app${sidebarOpen ? '' : ' sidebar-closed'}${focusMode ? ' is-focus' : ''}`}>
-      {sidebarOpen && (
+      {sidebarOpen && !embedded && (
         <>
-          <Sidebar
-            tab={sidebarTab}
-            onTabChange={setSidebarTab}
-            documents={documents}
-            activeId={activeId}
-            cards={cards}
-            insertedCounts={insertedCounts}
-            cardQuery={cardQuery}
-            loadingCards={loadingCards}
-            outline={outline}
-            coverage={coverage}
-            claimCounts={claimIndex.counts}
-            claimTotal={claimIndex.total}
-            connection={connection}
-            onRetryConnection={() => void refreshCards()}
-            onSelectDocument={handleSelectDocument}
-            onNewDocument={handleNewDocument}
-            onDeleteDocument={deleteDocument}
-            onCardQuery={setCardQuery}
-            onInsertCard={insertCard}
-            onSelectOutline={selectOutline}
-            onClose={() => setSidebarOpen(false)}
-            selectedCardIds={selectedCardIds}
-            context={context}
-            relatedHits={relatedHits}
-            associations={associations}
-            citationIndex={citationIndex}
-            cardUsage={usage}
-            knowledge={knowledge}
-            cardFeedback={feedback}
-            glossary={glossary}
-            library={library}
-            suggest={suggest}
-            onFocusCard={focusCard}
-            onSearchLibrary={onSearchLibrary}
-            onFocusNote={onFocusNote}
-            onInsertNote={onInsertNote}
-            onOpenDocument={onOpenDocument}
-            onSelectCitation={handleSelectCitation}
-          />
+          {sidebarContent}
           <button
             type="button"
             className="sidebar-backdrop"
@@ -452,36 +480,16 @@ export default function App() {
         </>
       )}
 
+      {embedded && !focusMode && (
+        <EmbeddedPanels
+          expanded={panels.expanded}
+          onCycle={panels.cycle}
+          topbar={topbarContent}
+          sidebar={sidebarContent}
+        />
+      )}
       <main className="main">
-        {!focusMode && (
-          <TopBar
-            title={activeDocument?.title ?? ''}
-            onTitleChange={renameDocument}
-            hasDocument={Boolean(activeDocument)}
-            saveState={saveState}
-            editor={editor}
-            theme={theme}
-            cardView={cardView}
-            hasCards={insertedCounts.size > 0}
-            sidebarOpen={sidebarOpen}
-            onToggleSidebar={() => {
-              autoClosedRef.current = false
-              setSidebarOpen((value) => !value)
-            }}
-            onOpenPicker={() => setPickerOpen(true)}
-            onToggleFocus={() => setFocusMode((value) => !value)}
-            onToggleCardView={toggleCardView}
-            onThemeChange={setTheme}
-            onCopyMarkdown={copyMarkdown}
-            onDownloadMarkdown={downloadMarkdown}
-            onDownloadJson={downloadJson}
-            onImportJson={importJson}
-            onOpenStats={() => setStatsOpen(true)}
-            surface={surface}
-            refreshing={refreshing}
-            onRefreshCards={() => void refreshAllCards()}
-          />
-        )}
+        {!focusMode && !embedded && topbarContent}
 
         <div className="editor-scroll">
           <div className="editor-column">
@@ -503,28 +511,7 @@ export default function App() {
         )}
       </main>
 
-      {editor && !focusMode && (
-        <BubbleToolbar editor={editor} onAssist={(range) => setAssistRange(range)} />
-      )}
-
-      <AssistantPanel
-        range={assistRange}
-        editor={editor}
-        hits={relatedHits}
-        documentTitle={activeDocument?.title ?? ''}
-        glossary={glossary}
-        key={assistRange ? `${assistRange.from}-${assistRange.to}` : 'assistant'}
-        onClose={() => setAssistRange(null)}
-        onOpenSettings={() => setModelSettingsOpen(true)}
-        onToast={setToast}
-        onFocusCard={focusCard}
-      />
-
-      <ModelSettingsDialog
-        open={modelSettingsOpen}
-        onClose={() => setModelSettingsOpen(false)}
-        onToast={setToast}
-      />
+      {editor && !focusMode && <BubbleToolbar editor={editor} />}
 
       <ParagraphSurface
         editor={editor}
@@ -572,7 +559,7 @@ export default function App() {
       {pendingHint && <div className="toast is-pending">{pendingHint}</div>}
       {toastHint && <div className="toast">{toastHint}</div>}
 
-      <ResizeGrip />
+      {!embedded && <ResizeGrip />}
     </div>
   )
 }

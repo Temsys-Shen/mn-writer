@@ -7,6 +7,7 @@
 var __MN_WRITER_LOG__ = (function () {
   var DIRECTORY_NAME = "MNWriter";
   var LOG_FILE = "writer.log";
+  var PROBE_FILE = "probe.log";
   var DEFAULTS_KEY = "mn_writer_log";
   var UTF8_ENCODING = 4;
   var MAX_BYTES = 32000;
@@ -23,6 +24,40 @@ var __MN_WRITER_LOG__ = (function () {
   function logPath() {
     var root = documentRoot();
     return root ? root + "/" + DIRECTORY_NAME + "/" + LOG_FILE : null;
+  }
+
+  /** 探针记录的路径。探针记录单独成文，不受滚动限制。 */
+  function probePath() {
+    var root = documentRoot();
+    return root ? root + "/" + DIRECTORY_NAME + "/" + PROBE_FILE : null;
+  }
+
+  /**
+   * 追加一条探针记录。
+   *
+   * 探针记录用于确认宿主字段的结构，运行日志会被高频消息冲掉，
+   * 因此单独写一个文件，追加写，不做截断。
+   */
+  function probe(message) {
+    var line = new Date().toISOString() + " " + String(message);
+    var path = probePath();
+    if (!path) return;
+    var directory = path.slice(0, path.lastIndexOf("/"));
+    if (!ensureDirectory(directory)) return;
+    var data = NSData.dataWithStringEncoding(line + "\n", UTF8_ENCODING);
+    if (!data) return;
+    try {
+      var handle = NSFileHandle.fileHandleForWritingAtPath(path);
+      if (handle) {
+        handle.seekToEndOfFile();
+        handle.writeData(data);
+        handle.closeFile();
+        return;
+      }
+      data.writeToFileAtomically(path, false);
+    } catch (error) {
+      // 探针写不进去时忽略。
+    }
   }
 
   function ensureDirectory(path) {
@@ -99,5 +134,5 @@ var __MN_WRITER_LOG__ = (function () {
     return fromFile || readDefaults();
   }
 
-  return { log: log, read: read, logPath: logPath };
+  return { log: log, probe: probe, read: read, logPath: logPath, probePath: probePath };
 })();

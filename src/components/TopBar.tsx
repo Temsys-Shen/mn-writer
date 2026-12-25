@@ -23,6 +23,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { CardViewMode } from '../lib/cardView'
 import { collectDocumentStats } from '../lib/documentStats'
 import type { ThemeMode } from '../lib/storage'
+import { TopBarFan } from './TopBarFan'
 
 interface TopBarProps {
   title: string
@@ -53,6 +54,8 @@ interface TopBarProps {
   }
   refreshing: boolean
   onRefreshCards: () => void
+  /** 嵌入脑图区时收起操作按钮，改用扇形菜单。 */
+  compact?: boolean
 }
 
 const THEME_ICON = {
@@ -99,6 +102,7 @@ export function TopBar({
   surface,
   refreshing,
   onRefreshCards,
+  compact = false,
 }: TopBarProps) {
   const [exportOpen, setExportOpen] = useState(false)
   const [themeOpen, setThemeOpen] = useState(false)
@@ -130,16 +134,18 @@ export function TopBar({
 
   return (
     <header className="topbar">
-      <button
-        type="button"
-        className="mn-icon-button topbar-icon"
-        onClick={onToggleSidebar}
-        title={sidebarOpen ? '收起侧栏' : '展开侧栏'}
-        aria-label={sidebarOpen ? '收起侧栏' : '展开侧栏'}
-        aria-expanded={sidebarOpen}
-      >
-        <PanelLeft size={18} strokeWidth={1.8} />
-      </button>
+      {!compact && (
+        <button
+          type="button"
+          className="mn-icon-button topbar-icon"
+          onClick={onToggleSidebar}
+          title={sidebarOpen ? '收起侧栏' : '展开侧栏'}
+          aria-label={sidebarOpen ? '收起侧栏' : '展开侧栏'}
+          aria-expanded={sidebarOpen}
+        >
+          <PanelLeft size={18} strokeWidth={1.8} />
+        </button>
+      )}
 
       <div className="topbar-title">
         <div className="doc-title-row">
@@ -174,58 +180,212 @@ export function TopBar({
         </div>
       </div>
 
-      <div className="topbar-actions">
-        <button
-          type="button"
-          className="mn-button is-primary"
-          onClick={onOpenPicker}
-          aria-label="插入卡片"
-          title={`插入卡片（${INSERT_SHORTCUT}）`}
-        >
-          <Plus size={16} strokeWidth={2} />
-          <span className="btn-label">插入卡片</span>
-        </button>
-        {hasCards && (
+      {compact ? (
+        <TopBarFan
+          theme={theme}
+          cardView={cardView}
+          hasCards={hasCards}
+          refreshing={refreshing}
+          canSwitchSurface={surface.available}
+          onInsertCard={onOpenPicker}
+          onRefreshCards={onRefreshCards}
+          onToggleCardView={onToggleCardView}
+          onThemeChange={onThemeChange}
+          onToggleFocus={onToggleFocus}
+          onToggleSurface={surface.toggle}
+          onCopyMarkdown={onCopyMarkdown}
+          onDownloadMarkdown={onDownloadMarkdown}
+          onDownloadJson={onDownloadJson}
+          onImportJson={onImportJson}
+        />
+      ) : (
+        <div className="topbar-actions">
           <button
             type="button"
-            className={`mn-button doc-refresh${refreshing ? ' is-refreshing' : ''}`}
-            onClick={onRefreshCards}
-            title="刷新全部卡片内容"
-            aria-label="刷新全部卡片内容"
-            aria-busy={refreshing}
-            disabled={refreshing}
+            className="mn-button is-primary"
+            onClick={onOpenPicker}
+            aria-label="插入卡片"
+            title={`插入卡片（${INSERT_SHORTCUT}）`}
           >
-            <RefreshCw size={15} strokeWidth={1.8} />
+            <Plus size={16} strokeWidth={2} />
+            <span className="btn-label">插入卡片</span>
           </button>
-        )}
-        <div className="topbar-secondary">
           {hasCards && (
             <button
               type="button"
-              className="mn-icon-button topbar-icon"
-              onClick={onToggleCardView}
-              title={`卡片视图：${cardView === 'compact' ? '简洁' : '完整'}（点击切换）`}
-              aria-label={`卡片视图：${cardView === 'compact' ? '简洁' : '完整'}，点击切换`}
+              className={`mn-button doc-refresh${refreshing ? ' is-refreshing' : ''}`}
+              onClick={onRefreshCards}
+              title="刷新全部卡片内容"
+              aria-label="刷新全部卡片内容"
+              aria-busy={refreshing}
+              disabled={refreshing}
             >
-              {cardView === 'compact' ? (
-                <Rows3 size={17} strokeWidth={1.8} />
-              ) : (
-                <LayoutGrid size={17} strokeWidth={1.8} />
-              )}
+              <RefreshCw size={15} strokeWidth={1.8} />
             </button>
           )}
-          <div className="theme-wrap" ref={themeRef}>
+          <div className="topbar-secondary">
+            {hasCards && (
+              <button
+                type="button"
+                className="mn-icon-button topbar-icon"
+                onClick={onToggleCardView}
+                title={`卡片视图：${cardView === 'compact' ? '简洁' : '完整'}（点击切换）`}
+                aria-label={`卡片视图：${cardView === 'compact' ? '简洁' : '完整'}，点击切换`}
+              >
+                {cardView === 'compact' ? (
+                  <Rows3 size={17} strokeWidth={1.8} />
+                ) : (
+                  <LayoutGrid size={17} strokeWidth={1.8} />
+                )}
+              </button>
+            )}
+            <div className="theme-wrap" ref={themeRef}>
+              <button
+                type="button"
+                className="mn-icon-button topbar-icon"
+                onClick={() => setThemeOpen((value) => !value)}
+                title={`主题：${THEME_LABEL[theme]}`}
+                aria-expanded={themeOpen}
+              >
+                <ThemeIcon size={17} strokeWidth={1.8} />
+              </button>
+              {themeOpen && (
+                <div className="export-menu theme-menu" role="menu">
+                  {THEME_OPTIONS.map((option) => (
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={theme === option.value}
+                      key={option.value}
+                      onClick={() => {
+                        onThemeChange(option.value)
+                        setThemeOpen(false)
+                      }}
+                    >
+                      <option.Icon size={15} />
+                      {option.label}
+                      {theme === option.value && (
+                        <span className="menu-check">
+                          <Check size={13} strokeWidth={2.4} />
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            {surface.available && (
+              <button
+                type="button"
+                className="mn-icon-button topbar-icon"
+                onClick={surface.toggle}
+                title={surface.mode === 'embedded' ? '回到浮动窗口' : '嵌入脑图区域'}
+                aria-label={surface.mode === 'embedded' ? '回到浮动窗口' : '嵌入脑图区域'}
+                aria-pressed={surface.mode === 'embedded'}
+              >
+                {surface.mode === 'embedded' ? (
+                  <PictureInPicture2 size={17} strokeWidth={1.8} />
+                ) : (
+                  <Maximize2 size={17} strokeWidth={1.8} />
+                )}
+              </button>
+            )}
             <button
               type="button"
               className="mn-icon-button topbar-icon"
-              onClick={() => setThemeOpen((value) => !value)}
-              title={`主题：${THEME_LABEL[theme]}`}
-              aria-expanded={themeOpen}
+              onClick={onToggleFocus}
+              title={`进入专注（${FOCUS_SHORTCUT}）`}
+              aria-label="进入专注"
             >
-              <ThemeIcon size={17} strokeWidth={1.8} />
+              <Feather size={17} strokeWidth={1.8} />
             </button>
-            {themeOpen && (
-              <div className="export-menu theme-menu" role="menu">
+            <div className="export-wrap" ref={exportRef}>
+              <button
+                type="button"
+                className="mn-icon-button topbar-icon"
+                onClick={() => setExportOpen((value) => !value)}
+                title="导出"
+                aria-expanded={exportOpen}
+              >
+                <FileOutput size={17} strokeWidth={1.8} />
+              </button>
+              {exportOpen && (
+                <div className="export-menu" role="menu">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onCopyMarkdown()
+                      setExportOpen(false)
+                    }}
+                  >
+                    <FileText size={15} /> 复制 Markdown
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onDownloadMarkdown()
+                      setExportOpen(false)
+                    }}
+                  >
+                    <Download size={15} /> 下载 Markdown
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onDownloadJson()
+                      setExportOpen(false)
+                    }}
+                  >
+                    <FileJson size={15} /> 下载 JSON 备份
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      fileInputRef.current?.click()
+                      setExportOpen(false)
+                    }}
+                  >
+                    <Upload size={15} /> 从 JSON 恢复
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+          <div className="topbar-more" ref={moreRef}>
+            <button
+              type="button"
+              className="mn-icon-button topbar-icon"
+              onClick={() => setMoreOpen((value) => !value)}
+              title="更多操作"
+              aria-label="更多操作"
+              aria-expanded={moreOpen}
+            >
+              <MoreHorizontal size={18} strokeWidth={1.8} />
+            </button>
+            {moreOpen && (
+              <div className="export-menu topbar-more-menu" role="menu">
+                {hasCards && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onToggleCardView()
+                      setMoreOpen(false)
+                    }}
+                  >
+                    {cardView === 'compact' ? (
+                      <Rows3 size={15} />
+                    ) : (
+                      <LayoutGrid size={15} />
+                    )}
+                    卡片视图：{cardView === 'compact' ? '简洁' : '完整'}
+                  </button>
+                )}
+                <div className="more-section-label">主题</div>
                 {THEME_OPTIONS.map((option) => (
                   <button
                     type="button"
@@ -234,7 +394,7 @@ export function TopBar({
                     key={option.value}
                     onClick={() => {
                       onThemeChange(option.value)
-                      setThemeOpen(false)
+                      setMoreOpen(false)
                     }}
                   >
                     <option.Icon size={15} />
@@ -246,52 +406,25 @@ export function TopBar({
                     )}
                   </button>
                 ))}
-              </div>
-            )}
-          </div>
-          {surface.available && (
-            <button
-              type="button"
-              className="mn-icon-button topbar-icon"
-              onClick={surface.toggle}
-              title={surface.mode === 'embedded' ? '回到浮动窗口' : '嵌入脑图区域'}
-              aria-label={surface.mode === 'embedded' ? '回到浮动窗口' : '嵌入脑图区域'}
-              aria-pressed={surface.mode === 'embedded'}
-            >
-              {surface.mode === 'embedded' ? (
-                <PictureInPicture2 size={17} strokeWidth={1.8} />
-              ) : (
-                <Maximize2 size={17} strokeWidth={1.8} />
-              )}
-            </button>
-          )}
-          <button
-            type="button"
-            className="mn-icon-button topbar-icon"
-            onClick={onToggleFocus}
-            title={`进入专注（${FOCUS_SHORTCUT}）`}
-            aria-label="进入专注"
-          >
-            <Feather size={17} strokeWidth={1.8} />
-          </button>
-          <div className="export-wrap" ref={exportRef}>
-            <button
-              type="button"
-              className="mn-icon-button topbar-icon"
-              onClick={() => setExportOpen((value) => !value)}
-              title="导出"
-              aria-expanded={exportOpen}
-            >
-              <FileOutput size={17} strokeWidth={1.8} />
-            </button>
-            {exportOpen && (
-              <div className="export-menu" role="menu">
+               <div className="mn-card-menu-sep" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onToggleFocus()
+                    setMoreOpen(false)
+                  }}
+                >
+                  <Feather size={15} strokeWidth={1.8} />
+                  进入专注
+                </button>
+                <div className="mn-card-menu-sep" />
                 <button
                   type="button"
                   role="menuitem"
                   onClick={() => {
                     onCopyMarkdown()
-                    setExportOpen(false)
+                    setMoreOpen(false)
                   }}
                 >
                   <FileText size={15} /> 复制 Markdown
@@ -301,7 +434,7 @@ export function TopBar({
                   role="menuitem"
                   onClick={() => {
                     onDownloadMarkdown()
-                    setExportOpen(false)
+                    setMoreOpen(false)
                   }}
                 >
                   <Download size={15} /> 下载 Markdown
@@ -311,7 +444,7 @@ export function TopBar({
                   role="menuitem"
                   onClick={() => {
                     onDownloadJson()
-                    setExportOpen(false)
+                    setMoreOpen(false)
                   }}
                 >
                   <FileJson size={15} /> 下载 JSON 备份
@@ -321,7 +454,7 @@ export function TopBar({
                   role="menuitem"
                   onClick={() => {
                     fileInputRef.current?.click()
-                    setExportOpen(false)
+                    setMoreOpen(false)
                   }}
                 >
                   <Upload size={15} /> 从 JSON 恢复
@@ -330,114 +463,8 @@ export function TopBar({
             )}
           </div>
         </div>
-        <div className="topbar-more" ref={moreRef}>
-          <button
-            type="button"
-            className="mn-icon-button topbar-icon"
-            onClick={() => setMoreOpen((value) => !value)}
-            title="更多操作"
-            aria-label="更多操作"
-            aria-expanded={moreOpen}
-          >
-            <MoreHorizontal size={18} strokeWidth={1.8} />
-          </button>
-          {moreOpen && (
-            <div className="export-menu topbar-more-menu" role="menu">
-              {hasCards && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    onToggleCardView()
-                    setMoreOpen(false)
-                  }}
-                >
-                  {cardView === 'compact' ? (
-                    <Rows3 size={15} />
-                  ) : (
-                    <LayoutGrid size={15} />
-                  )}
-                  卡片视图：{cardView === 'compact' ? '简洁' : '完整'}
-                </button>
-              )}
-              <div className="more-section-label">主题</div>
-              {THEME_OPTIONS.map((option) => (
-                <button
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={theme === option.value}
-                  key={option.value}
-                  onClick={() => {
-                    onThemeChange(option.value)
-                    setMoreOpen(false)
-                  }}
-                >
-                  <option.Icon size={15} />
-                  {option.label}
-                  {theme === option.value && (
-                    <span className="menu-check">
-                      <Check size={13} strokeWidth={2.4} />
-                    </span>
-                  )}
-                </button>
-              ))}
-             <div className="mn-card-menu-sep" />
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  onToggleFocus()
-                  setMoreOpen(false)
-                }}
-              >
-                <Feather size={15} strokeWidth={1.8} />
-                进入专注
-              </button>
-              <div className="mn-card-menu-sep" />
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  onCopyMarkdown()
-                  setMoreOpen(false)
-                }}
-              >
-                <FileText size={15} /> 复制 Markdown
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  onDownloadMarkdown()
-                  setMoreOpen(false)
-                }}
-              >
-                <Download size={15} /> 下载 Markdown
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  onDownloadJson()
-                  setMoreOpen(false)
-                }}
-              >
-                <FileJson size={15} /> 下载 JSON 备份
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  fileInputRef.current?.click()
-                  setMoreOpen(false)
-                }}
-              >
-                <Upload size={15} /> 从 JSON 恢复
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
+  
+      )}
       <input
         ref={fileInputRef}
         type="file"

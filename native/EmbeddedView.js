@@ -112,6 +112,98 @@ var __MN_WRITER_EMBEDDED_VIEW__ = (function () {
     return "file://" + String(mainPath) + "/" + String(relative);
   }
 
+
+  /** 嵌入视图打开期间停用的宿主手势识别器。 */
+  var suspendedRecognizers = [];
+
+  /** 读出一个视图挂载的手势识别器。 */
+  function recognizersOf(view) {
+    try {
+      var list = view && view.gestureRecognizers;
+      if (!list) return [];
+      var count = typeof list.count === "function" ? Number(list.count()) : Number(list.length || 0);
+      var result = [];
+      for (var index = 0; index < count; index += 1) {
+        result.push(typeof list.objectAtIndex === "function" ? list.objectAtIndex(index) : list[index]);
+      }
+      return result;
+    } catch (error) {
+      return [];
+    }
+  }
+
+  /**
+   * 暂停宿主在脑图区的手势。
+   *
+   * 嵌入视图盖在脑图上方，宿主的手势识别器仍然会收到这些触摸，
+   * 点按与拖选会同时作用到下面的脑图上。视图打开期间停用它们，关闭时恢复。
+   */
+  function suspendGestures(study, target) {
+    var views = [];
+    try {
+      var notebook = study ? study.notebookController : null;
+      if (notebook && notebook.mindmapView) views.push(notebook.mindmapView);
+    } catch (error) {
+      // 取不到脑图视图时只处理目标视图。
+    }
+    if (target && target.host) views.push(target.host);
+    if (target && target.canvas) views.push(target.canvas);
+    var count = 0;
+    for (var v = 0; v < views.length; v += 1) {
+      var list = recognizersOf(views[v]);
+      for (var index = 0; index < list.length; index += 1) {
+        var recognizer = list[index];
+        try {
+          if (recognizer && recognizer.enabled) {
+            recognizer.enabled = false;
+            suspendedRecognizers.push(recognizer);
+            count += 1;
+          }
+        } catch (error) {
+          // 单个识别器不可写时忽略。
+        }
+      }
+    }
+    log("暂停宿主手势 " + count + " 个");
+  }
+
+  /** 恢复宿主的脑图手势。 */
+  function resumeGestures() {
+    if (!suspendedRecognizers.length) return;
+    for (var index = 0; index < suspendedRecognizers.length; index += 1) {
+      try {
+        suspendedRecognizers[index].enabled = true;
+      } catch (error) {
+        // 识别器已被回收时忽略。
+      }
+    }
+    suspendedRecognizers = [];
+  }
+
+  /**
+   * 收紧网页视图的触摸行为。
+   *
+   * 关掉电话、地址一类的自动识别，并让网页视图自身的滚动视图不参与回弹，
+   * 触摸留给页面处理。
+   */
+  function hardenWebView(view) {
+    try {
+      view.dataDetectorTypes = 0;
+    } catch (error) {
+      // 属性不可写时忽略。
+    }
+    try {
+      var scroll = view.scrollView;
+      if (scroll) {
+        scroll.bounces = false;
+        scroll.showsVerticalScrollIndicator = false;
+        scroll.showsHorizontalScrollIndicator = false;
+      }
+    } catch (error) {
+      // 滚动视图不可用时忽略。
+    }
+  }
+
   /**
    * 打开脑图区视图。
    *
@@ -138,6 +230,8 @@ var __MN_WRITER_EMBEDDED_VIEW__ = (function () {
     web = new UIWebView(frame);
     web.scalesPageToFit = false;
     web.autoresizingMask = (1 << 1) | (1 << 4);
+    hardenWebView(web);
+    suspendGestures(study, target);
     __MN_WRITER_HOST_BRIDGE__.attach(web);
     try {
       container.insertSubviewAboveSubview(web, host);
@@ -160,6 +254,7 @@ var __MN_WRITER_EMBEDDED_VIEW__ = (function () {
 
   /** 关闭脑图区视图。 */
   function close() {
+    resumeGestures();
     if (!web) return;
     try {
       web.stopLoading();

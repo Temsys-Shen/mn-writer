@@ -18,6 +18,8 @@ export interface EmbedState {
 }
 
 let currentMode: SurfaceMode = 'floating'
+/** 宿主是否已经给出形态。没有确定之前不渲染具体布局。 */
+let resolved = false
 const modeListeners = new Set<(mode: SurfaceMode) => void>()
 
 /** 订阅形态变化。 */
@@ -31,12 +33,18 @@ export function onModeChange(listener: (mode: SurfaceMode) => void): () => void 
 function setMode(mode: SurfaceMode): void {
   if (mode === currentMode) return
   currentMode = mode
+  resolved = true
   for (const listener of modeListeners) listener(mode)
 }
 
 /** 当前的界面形态。 */
 export function currentSurfaceMode(): SurfaceMode {
   return currentMode
+}
+
+/** 形态是否已经由宿主确定。 */
+export function surfaceResolved(): boolean {
+  return resolved
 }
 
 /** 读取宿主给出的形态。 */
@@ -51,11 +59,14 @@ export async function readEmbedState(): Promise<EmbedState> {
     }
   } catch {
     return { mode: currentMode, open: false, available: false }
+  } finally {
+    resolved = true
   }
 }
 
 /** 进入脑图区形态。 */
 export async function enterEmbedded(): Promise<boolean> {
+  resolved = false
   try {
     const result = await hostCall<{ ok?: boolean }>('embed:enter')
     if (result?.ok) setMode('embedded')
@@ -67,6 +78,7 @@ export async function enterEmbedded(): Promise<boolean> {
 
 /** 回到浮动窗口形态。 */
 export async function exitEmbedded(): Promise<boolean> {
+  resolved = false
   try {
     const result = await hostCall<{ ok?: boolean }>('embed:exit')
     if (result?.ok) setMode('floating')

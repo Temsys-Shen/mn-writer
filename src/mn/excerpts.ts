@@ -98,7 +98,8 @@ export async function loadExcerptCard(
 ): Promise<MnCard | null> {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      const card = await loadCardDirect(cardId)
+      // 这张卡由摘录创建而来，读卡时按摘录卡处理。
+      const card = await loadCardDirect(cardId, true)
       if (card) return card
     } catch {
       // 读卡失败时重试，全部失败后走下面的兜底。
