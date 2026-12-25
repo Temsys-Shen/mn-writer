@@ -6,7 +6,7 @@ import { callNative, nativeBridgeAvailable } from './native'
 import { loadCitekeyIndex } from './zoteroIndex'
 import { readZoteroMeta } from './zoteroMeta'
 
-interface MindNode {
+export interface MindNode {
   noteid: string
   title?: string
   preview?: string
@@ -69,7 +69,7 @@ function chunk<T>(items: T[], size: number): T[][] {
   return result
 }
 
-async function loadTree(topicId: string): Promise<{ nodes: MindNode[]; truncated: boolean }> {
+export async function loadTree(topicId: string): Promise<{ nodes: MindNode[]; truncated: boolean }> {
   const nodes: MindNode[] = []
   const seen = new Set<string>()
   let cursor: string | null = null
@@ -93,6 +93,36 @@ async function loadTree(topicId: string): Promise<{ nodes: MindNode[]; truncated
   }
 
   return { nodes, truncated }
+}
+
+/** 用原生直读补齐已经拿到节点身份的卡片详情，并按批次回调。 */
+export async function loadNativeStudySetCards(
+  nodes: MindNode[],
+  onBatch?: (cards: MnCard[]) => void,
+  batchSize = 20,
+): Promise<MnCard[]> {
+  if (!nativeBridgeAvailable() || nodes.length === 0) return []
+  const ids = nodes.map((node) => node.noteid).filter(Boolean)
+  const nodeById = new Map(nodes.map((node) => [node.noteid, node]))
+  const cards: MnCard[] = []
+  for (const group of chunk(ids, batchSize)) {
+    try {
+      const batch: MnCard[] = []
+      const payload = await callNative<{ items?: NoteItem[] }>('cards:read', {
+        noteIds: group,
+      }, 15_000)
+      for (const item of payload?.items ?? []) {
+        if (!item.found || !item.noteid) continue
+        const card = toCard(item, nodeById.get(item.noteid), undefined, {}, undefined)
+        batch.push(card)
+        cards.push(card)
+      }
+      if (batch.length > 0) onBatch?.(batch)
+    } catch {
+      // 某批原生直读失败时继续后续批次。
+    }
+  }
+  return cards
 }
 
 async function loadDocuments(topicId: string): Promise<DocumentItem[]> {

@@ -313,7 +313,7 @@ export function Sidebar({
 
           <div className="card-list-wrap">
             <div className="card-list" ref={cardScrollerRef}>
-            {loadingCards && <EmptyState className="sidebar-empty">正在读取卡片…</EmptyState>}
+            {loadingCards && cards.length === 0 && <EmptyState className="sidebar-empty">正在读取卡片…</EmptyState>}
             {!loadingCards && cards.length === 0 && (
               <EmptyState className="sidebar-empty">{emptyMessage(connection, cardQuery)}</EmptyState>
             )}

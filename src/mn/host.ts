@@ -45,6 +45,7 @@ export function waitForHost(timeout = READY_TIMEOUT): Promise<boolean> {
   if (hostReady) return Promise.resolve(true)
   if (typeof window === 'undefined') return Promise.resolve(false)
   if (hasNativeBridge()) {
+    serveProxyRequests()
     notifyReady()
     return Promise.resolve(true)
   }
@@ -256,9 +257,13 @@ function handleReply(message: unknown): void {
  * 嵌入脑图区的视图访问不到网页桥，
  * 原生层把请求转给隐藏状态的浮动窗口，由这里的页面完成调用并把结果送回。
  */
+let proxyRequestsBound = false
+
 function serveProxyRequests(): void {
   if (typeof window === 'undefined') return
   if (typeof window.mn?.on !== 'function') return
+  if (proxyRequestsBound) return
+  proxyRequestsBound = true
   window.mn.on('host', (data: unknown) => {
     const payload = data as { action?: string; request?: { id?: string; name?: string; payload?: unknown } }
     if (payload?.action !== 'request') return

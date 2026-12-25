@@ -2,10 +2,10 @@
  * 顶栏的扇形操作菜单。
  *
  * 嵌入脑图区时顶栏宽度有限，操作按钮若全部平铺会挤压标题。
- * 于是把操作收进一个触发按钮，点开以后按钮沿一段圆弧扇开。
+ * 操作收进触发按钮，展开为锚定在触发器下方的文字菜单。
  */
 
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Download,
   Feather,
@@ -44,12 +44,6 @@ interface TopBarFanProps {
   onDownloadJson: () => void
   onImportJson: (file: File) => void
 }
-
-/** 圆弧的半径。按钮沿它排开。 */
-const FAN_RADIUS = 200
-
-/** 文字标签所在圆的半径，比按钮的圆更靠外。 */
-const FAN_LABEL_RADIUS = 238
 
 const THEME_NEXT: Record<ThemeMode, ThemeMode> = {
   light: 'dark',
@@ -182,8 +176,6 @@ export function TopBarFan({
     onSelect: () => setExportOpen((value) => !value),
   })
 
-  const count = items.length
-
   return (
     <div className="topbar-fan" ref={rootRef}>
       <button
@@ -202,44 +194,28 @@ export function TopBarFan({
 
       {open && (
         <div className="fan-menu" role="menu">
-          {items.map((item, index) => {
-            // 从正下方到正左方均匀排开。
-            const angle = (90 + (90 * index) / Math.max(1, count - 1)) * (Math.PI / 180)
-            const x = Math.cos(angle) * FAN_RADIUS
-            const y = Math.sin(angle) * FAN_RADIUS
-            const labelX = Math.cos(angle) * FAN_LABEL_RADIUS
-            const labelY = Math.sin(angle) * FAN_LABEL_RADIUS
-            return (
-              <Fragment key={item.key}>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={`fan-item${item.key === 'export' && exportOpen ? ' is-active' : ''}`}
-                  style={{ left: `calc(50% + ${x.toFixed(1)}px)`, top: `calc(50% + ${y.toFixed(1)}px)` }}
-                  title={item.label}
-                  aria-label={item.label}
-                  onClick={() => {
-                    if (item.key === 'export') {
-                      setExportOpen((value) => !value)
-                      return
-                    }
-                    item.onSelect()
-                    setOpen(false)
-                    setExportOpen(false)
-                  }}
-                >
-                  {item.icon}
-                </button>
-                <span
-                  className="fan-label"
-                  aria-hidden="true"
-                  style={{ left: `calc(50% + ${labelX.toFixed(1)}px)`, top: `calc(50% + ${labelY.toFixed(1)}px)` }}
-                >
-                  {item.short}
-                </span>
-              </Fragment>
-            )
-          })}
+          {items.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              role="menuitem"
+              className={`fan-item${item.key === 'export' && exportOpen ? ' is-active' : ''}`}
+              title={item.label}
+              aria-label={item.label}
+              onClick={() => {
+                if (item.key === 'export') {
+                  setExportOpen((value) => !value)
+                  return
+                }
+                item.onSelect()
+                setOpen(false)
+                setExportOpen(false)
+              }}
+            >
+              <span className="fan-item-icon">{item.icon}</span>
+              <span>{item.short}</span>
+            </button>
+          ))}
         </div>
       )}
 

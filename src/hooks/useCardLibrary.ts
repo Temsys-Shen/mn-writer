@@ -21,19 +21,23 @@ export function useCardLibrary(adapter: MnAdapter): CardLibrary {
   const [cards, setCards] = useState<MnCard[]>([])
   const [loading, setLoading] = useState(true)
   const sequence = useRef(0)
+  const visibleSequence = useRef(0)
 
   const refresh = useCallback(
     async (options?: { silent?: boolean }) => {
       const current = sequence.current + 1
       sequence.current = current
-      if (!options?.silent) setLoading(true)
+      if (!options?.silent) {
+        visibleSequence.current = current
+        setLoading(true)
+      }
       try {
         const list = await adapter.listCards()
         if (sequence.current === current) setCards(list)
       } catch {
         if (sequence.current === current) setCards([])
       } finally {
-        if (sequence.current === current) setLoading(false)
+        if (!options?.silent && visibleSequence.current === current) setLoading(false)
       }
     },
     [adapter],

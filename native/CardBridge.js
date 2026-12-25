@@ -87,6 +87,11 @@ var __MN_WRITER_CARD__ = (function () {
    * 按哈希取回字节才取得到。
    */
   function mediaParts(note, noteId) {
+    var explicitText = [member(note, "kind"), member(note, "type"), member(note, "noteType"), member(note, "mediaType")];
+    for (var fieldIndex = 0; fieldIndex < explicitText.length; fieldIndex += 1) {
+      var field = String(explicitText[fieldIndex] || "").toLowerCase();
+      if (/^(text|root-text|blank)$/.test(field)) return [];
+    }
     var list = textOf(note, "mediaList");
     if (!list) return [];
     // 高亮文本是选区里的图注文字，作为图片的说明。

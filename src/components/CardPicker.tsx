@@ -112,7 +112,7 @@ export function CardPicker({
         </div>
 
         <div className="picker-list" role="listbox">
-          {loading && (
+          {loading && filtered.length === 0 && (
             <EmptyState className="picker-empty" kind="loading">
               正在读取卡片…
             </EmptyState>

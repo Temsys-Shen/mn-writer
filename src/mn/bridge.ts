@@ -1,6 +1,6 @@
 import type { MnAdapter, MnCard, MnConnection } from '../types'
 import { filterCards as filterCardsByQuery } from '../lib/cardSearch'
-import { loadCards, loadStudySetCards } from './cards'
+import { loadCards, loadNativeStudySetCards, loadTree, type MindNode } from './cards'
 import { searchLibrary as searchLibraryInMn } from './library'
 import { callNative, nativeBridgeAvailable } from './native'
 import { hostOn } from './host'
@@ -45,6 +45,11 @@ export function createBridgeAdapter(): MnAdapter {
   let live = false
   let eventsBound = false
   let requestSeq = 0
+  const cardCache = new Map<
+    string,
+    { cards: MnCard[]; truncated: boolean; topicTitle?: string; complete: boolean; nodes?: MindNode[] }
+  >()
+  const refreshesInFlight = new Set<string>()
   const connectionListeners = new Set<() => void>()
   const changeListeners = new Set<() => void>()
 
@@ -52,6 +57,74 @@ export function createBridgeAdapter(): MnAdapter {
     if (JSON.stringify(next) === JSON.stringify(connection)) return
     connection = next
     for (const listener of connectionListeners) listener()
+  }
+
+  const refreshNativeCards = (
+    activeTopic: string,
+    nodes: MindNode[],
+    truncated: boolean,
+    topicTitle: string | undefined,
+    apiVersion: string | undefined,
+  ) => {
+    if (refreshesInFlight.has(activeTopic)) return
+    refreshesInFlight.add(activeTopic)
+    void (async () => {
+      try {
+        const skeletons = cardCache.get(activeTopic)?.cards ?? []
+        const merged = new Map(skeletons.map((card) => [card.id, card]))
+        const detailed = await loadNativeStudySetCards(nodes, (batch) => {
+          for (const card of batch) merged.set(card.id, card)
+          const cards = nodes
+            .map((node) => merged.get(node.noteid))
+            .filter((card): card is MnCard => Boolean(card))
+          cardCache.set(activeTopic, {
+            cards,
+            truncated,
+            topicTitle,
+            complete: false,
+            nodes,
+          })
+          commitConnection({
+            state: 'connected',
+            topicId: activeTopic,
+            topicTitle,
+            apiVersion,
+            cardCount: cards.length,
+            truncated,
+            live,
+          })
+          for (const listener of changeListeners) listener()
+        })
+        const completeCards = new Map(skeletons.map((card) => [card.id, card]))
+        for (const card of detailed) completeCards.set(card.id, card)
+        const cards = nodes
+          .map((node) => completeCards.get(node.noteid))
+          .filter((card): card is MnCard => Boolean(card))
+        cardCache.set(activeTopic, {
+          cards,
+          truncated,
+          topicTitle,
+          complete: true,
+          nodes,
+        })
+        commitConnection({
+          state: 'connected',
+          topicId: activeTopic,
+          topicTitle,
+          apiVersion,
+          cardCount: cards.length,
+          truncated,
+          live,
+        })
+        for (const listener of changeListeners) listener()
+      } finally {
+        refreshesInFlight.delete(activeTopic)
+      }
+    })()
+  }
+
+  const commitConnection = (next: MnConnection) => {
+    setConnection(next)
   }
 
   const bindEvents = () => {
@@ -112,21 +185,66 @@ export function createBridgeAdapter(): MnAdapter {
         }
 
         topicId = activeTopic
-        const [topicTitle, loaded] = await Promise.all([
+        const cached = cardCache.get(activeTopic)
+        if (cached) {
+          commit({
+            state: 'connected',
+            topicId: activeTopic,
+            topicTitle: cached.topicTitle,
+            apiVersion: capabilities.bridgeApiVersion,
+            cardCount: cached.cards.length,
+            truncated: cached.truncated,
+            live,
+          })
+          if (!cached.complete && cached.nodes) {
+            refreshNativeCards(
+              activeTopic,
+              cached.nodes,
+              cached.truncated,
+              cached.topicTitle,
+              capabilities.bridgeApiVersion,
+            )
+          }
+          return filterCards(cached.cards, query?.trim().toLowerCase())
+        }
+        const [topicTitle, tree] = await Promise.all([
           readTopicTitle(activeTopic),
-          loadStudySetCards(activeTopic, capabilities),
+          loadTree(activeTopic),
         ])
+        const skeletons: MnCard[] = tree.nodes.map((node) => ({
+          id: node.noteid,
+          title: node.title ?? '',
+          preview: node.preview,
+          excerpt: node.preview ?? '',
+          comments: [],
+          tags: [],
+          kind: 'note',
+        }))
+        cardCache.set(activeTopic, {
+          cards: skeletons,
+          truncated: tree.truncated,
+          topicTitle,
+          complete: false,
+          nodes: tree.nodes,
+        })
         bindEvents()
         commit({
           state: 'connected',
           topicId: activeTopic,
           topicTitle,
           apiVersion: capabilities.bridgeApiVersion,
-          cardCount: loaded.cards.length,
-          truncated: loaded.truncated,
+          cardCount: skeletons.length,
+          truncated: tree.truncated,
           live,
         })
-        return filterCards(loaded.cards, query?.trim().toLowerCase())
+        refreshNativeCards(
+          activeTopic,
+          tree.nodes,
+          tree.truncated,
+          topicTitle,
+          capabilities.bridgeApiVersion,
+        )
+        return filterCards(skeletons, query?.trim().toLowerCase())
       } catch (error) {
         commit({ state: 'error', message: describeError(error) })
         return []

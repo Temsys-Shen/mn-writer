@@ -12,6 +12,7 @@ interface TextItem {
   text?: string
   excerpt?: boolean
   kind?: string
+  ocrText?: string
 }
 
 export interface CardTextSource {
@@ -68,12 +69,22 @@ export function readExcerpt(card: CardTextSource): string {
   }
   const excerpts = (card.texts ?? []).filter((item) => item.excerpt && item.text?.trim())
   if (excerpts.length > 0) {
-    return stripMediaRefs(
+    const text = stripMediaRefs(
       excerpts
-      .map((item) => stripLeadingCss(item.text ?? ''))
-      .filter(Boolean)
+        .map((item) => stripLeadingCss(item.text ?? ''))
+        .filter(Boolean)
         .join('\n\n'),
     )
+    const primaryMedia = (card.parts ?? []).some((item) =>
+      /image|ink|handwrit|draw|paint|笔迹|手写/i.test(String(item.kind ?? '')),
+    )
+    if (primaryMedia && excerpts.length === 1) {
+      const ocrText = (card.parts ?? [])
+        .map((item) => item.ocrText?.trim())
+        .find(Boolean)
+      if (ocrText && collapseWhitespace(text) === collapseWhitespace(ocrText)) return ''
+    }
+    return text
   }
   const first = (card.texts ?? [])
     .map((item) => stripLeadingCss(item.text ?? ''))

@@ -109,7 +109,10 @@ export function collectMedia(parts: MediaPart[] | undefined, texts: string[]): C
       kind,
       mimeType,
       alt: readAlt(part, kind),
-      caption: part.ocrText?.trim() || undefined,
+      caption:
+        (part.fieldLabel || part.field) && part.ocrText?.trim()
+          ? part.ocrText.trim()
+          : undefined,
     }
     items.push(media)
     for (const ref of ownRefs) {

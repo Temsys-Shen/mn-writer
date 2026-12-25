@@ -1,3 +1,4 @@
+/* eslint-disable max-lines */
 JSB.require("SelectionBridge");
 JSB.require("CardBridge");
 JSB.require("CitekeyBridge");
@@ -146,6 +147,12 @@ var __MN_WRITER_ADDON__ = (function () {
       // 浮动面板把代理请求的结果送回来，转交给嵌入视图。
       var reply = payload && payload.reply ? payload.reply : null;
       if (reply && reply.id) {
+        __MN_WRITER_LOG__.log(
+          "嵌入代理收到浮动面板回复 " +
+            String(reply.id).slice(0, 30) +
+            " ok=" +
+            String(reply.ok !== false),
+        );
         __MN_WRITER_HOST_BRIDGE__.deliver(reply.id, reply.ok !== false, reply.result, reply.error);
       }
       return { ok: true };
@@ -155,13 +162,23 @@ var __MN_WRITER_ADDON__ = (function () {
       var body = payload || {};
       if (!body.id) return { ok: false, reason: "id" };
       var panel = addon.panelBridge.current();
-      if (!panel) return { ok: false, reason: "no-panel" };
+      if (!panel) {
+        __MN_WRITER_LOG__.log("嵌入代理失败：浮动面板不存在");
+        return { ok: false, reason: "no-panel" };
+      }
       try {
         panel.post("host", {
           action: "request",
           request: { id: body.id, name: body.name, payload: body.payload },
         });
+        __MN_WRITER_LOG__.log(
+          "嵌入代理已转交浮动面板 " +
+            String(body.id).slice(0, 30) +
+            " " +
+            String(body.name || ""),
+        );
       } catch (error) {
+        __MN_WRITER_LOG__.log("嵌入代理转交浮动面板失败 " + String(error));
         return { ok: false, reason: "post" };
       }
       return { ok: true, pending: body.id };
