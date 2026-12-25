@@ -1,6 +1,6 @@
 {
   "id": "u-mn-writer",
-  "name": "读写忆（写作台）",
+  "name": "MN Writer",
   "schema": 3,
   "plugins": ["top.museday.mn.writer"],
   "pluginConfigs": {
