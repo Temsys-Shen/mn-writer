@@ -7,7 +7,7 @@
  */
 
 import type { ReactNode } from 'react'
-import { PanelLeft, PanelTop, X } from 'lucide-react'
+import { PanelRight, PanelTop, X } from 'lucide-react'
 import type { PanelKey } from '../hooks/useEmbeddedPanels'
 
 interface EmbeddedPanelsProps {
@@ -23,7 +23,7 @@ interface EmbeddedPanelsProps {
 
 export function EmbeddedPanels({ expanded, onCycle, topbar, sidebar }: EmbeddedPanelsProps) {
   // 图标提示下一次点击的结果：展开侧栏 → 展开顶栏 → 关闭。
-  const Icon = expanded === null ? PanelLeft : expanded === 'sidebar' ? PanelTop : X
+  const Icon = expanded === null ? PanelRight : expanded === 'sidebar' ? PanelTop : X
   const hint =
     expanded === null ? '展开侧栏' : expanded === 'sidebar' ? '展开顶栏' : '关闭浮窗'
 

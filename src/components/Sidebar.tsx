@@ -1,30 +1,27 @@
 import {
-  Check,
-  FilePlus2,
   FileText,
-  LibraryBig,
+  Link2,
   ListTree,
   RefreshCw,
   Search,
-  Target,
-  Trash2,
+  WalletCards,
   X,
 } from 'lucide-react'
-import { useCallback, useState } from 'react'
-import { setDraggedCard, takeDraggedCard } from '../editor/dragCard'
+import { useMemo } from 'react'
+import type { DocumentOrganizer } from '../hooks/useDocumentOrganizer'
 import type { LibrarySearchState } from '../hooks/useLibrarySearch'
 import type { LibrarySuggestState } from '../hooks/useLibrarySuggest'
 import type { AssociationHit } from '../lib/associations'
-import { cardSummary } from '../lib/cardSummary'
 import type { CardFeedbackValue } from '../lib/cardFeedback'
 import type { CitationEntry, CitationIndex } from '../lib/citationIndex'
 import type { WritingContext } from '../lib/context'
 import type { GlossaryTerm } from '../lib/glossary'
 import type { KnowledgeStore } from '../lib/knowledge'
-import { relativeTime } from '../lib/format'
 import type { RelevanceHit } from '../lib/relevance'
-import { CardHeading } from './CardHeading'
+import { CardVirtualList } from './CardVirtualList'
+import { DocsPanel } from './docs/DocsPanel'
 import { EmptyState } from './EmptyState'
+import { SideCardRow } from './SideCardRow'
 import type {
   LibraryDocumentHit,
   LibraryNoteHit,
@@ -33,7 +30,6 @@ import type {
   OutlineItem,
   WriterDocument,
 } from '../types'
-import { ConfirmDialog } from './ConfirmDialog'
 import { useScrollFade } from '../hooks/useScrollFade'
 import { OutlinePanel } from './OutlinePanel'
 import { RelatedPanel } from './RelatedPanel'
@@ -58,8 +54,10 @@ interface SidebarProps {
   connection: MnConnection
   onRetryConnection: () => void
   onSelectDocument: (id: string) => void
-  onNewDocument: () => void
+  onNewDocument: (folderId: string | null) => void
   onDeleteDocument: (id: string) => void
+  /** 文件夹与标签的归类操作。 */
+  organizer: DocumentOrganizer
   onCardQuery: (query: string) => void
   onInsertCard: (card: MnCard) => void
   onSelectOutline: (item: OutlineItem) => void
@@ -81,6 +79,8 @@ interface SidebarProps {
   onInsertNote: (note: LibraryNoteHit) => void
   onOpenDocument: (document: LibraryDocumentHit) => void
   onSelectCitation: (entry: CitationEntry) => void
+  /** 卡片行进入视口时按需补齐详情。 */
+  onEnsureCards: (ids: string[]) => void
 }
 
 interface ConnectionFooter {
@@ -156,6 +156,7 @@ export function Sidebar({
   onSelectDocument,
   onNewDocument,
   onDeleteDocument,
+  organizer,
   onCardQuery,
   onInsertCard,
   onSelectOutline,
@@ -177,10 +178,10 @@ export function Sidebar({
   onInsertNote,
   onOpenDocument,
   onSelectCitation,
+  onEnsureCards,
 }: SidebarProps) {
   const footer = connectionFooter(connection)
-  const [pendingDelete, setPendingDelete] = useState<WriterDocument | null>(null)
-  const closeConfirm = useCallback(() => setPendingDelete(null), [])
+  const selectedSet = useMemo(() => new Set(selectedCardIds), [selectedCardIds])
   const { scrollerRef: cardScrollerRef, fadeTop: cardFadeTop, fadeBottom: cardFadeBottom } =
     useScrollFade<HTMLDivElement>()
 
@@ -209,7 +210,7 @@ export function Sidebar({
           className={tab === 'cards' ? 'is-active' : ''}
           onClick={() => onTabChange('cards')}
         >
-          <LibraryBig size={15} /> 卡片
+          <WalletCards size={15} /> 卡片
         </button>
         <button
           type="button"
@@ -218,7 +219,7 @@ export function Sidebar({
           className={tab === 'related' ? 'is-active' : ''}
           onClick={() => onTabChange('related')}
         >
-          <Target size={15} /> 相关
+          <Link2 size={15} /> 相关
         </button>
         <button
           type="button"
@@ -232,38 +233,21 @@ export function Sidebar({
       </div>
 
       {tab === 'docs' && (
-        <div className="sidebar-panel">
-          <button type="button" className="new-doc" onClick={onNewDocument}>
-            <FilePlus2 size={16} /> 新建文稿
-          </button>
-          <div className="doc-list">
-            {documents.length === 0 ? (
-              <EmptyState kind="empty">还没有文稿，点上方新建一份</EmptyState>
-            ) : (
-              documents.map((doc) => (
-                <div key={doc.id} className={`doc-row${doc.id === activeId ? ' is-active' : ''}`}>
-                  <button
-                    type="button"
-                    className="doc-row-main"
-                    onClick={() => onSelectDocument(doc.id)}
-                  >
-                    <span className="doc-row-title">{doc.title || '未命名文稿'}</span>
-                    <span className="doc-row-time">{relativeTime(doc.updatedAt)}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="doc-row-delete"
-                    title="删除文稿"
-                    aria-label={`删除文稿：${doc.title || '未命名文稿'}`}
-                    onClick={() => setPendingDelete(doc)}
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
+        <DocsPanel
+          documents={documents}
+          folders={organizer.folders}
+          activeId={activeId}
+          onSelectDocument={onSelectDocument}
+          onNewDocument={onNewDocument}
+          onDeleteDocument={onDeleteDocument}
+          onCreateFolder={organizer.createFolder}
+          onRenameFolder={organizer.renameFolder}
+          onDeleteFolder={organizer.deleteFolder}
+          onMoveDocument={organizer.moveDocument}
+          onAddTag={organizer.addTag}
+          onRemoveTag={organizer.removeTag}
+          onReorderDocuments={organizer.reorderDocuments}
+        />
       )}
 
       {tab === 'outline' && (
@@ -312,62 +296,29 @@ export function Sidebar({
           </label>
 
           <div className="card-list-wrap">
-            <div className="card-list" ref={cardScrollerRef}>
-            {loadingCards && cards.length === 0 && <EmptyState className="sidebar-empty">正在读取卡片…</EmptyState>}
-            {!loadingCards && cards.length === 0 && (
-              <EmptyState className="sidebar-empty">{emptyMessage(connection, cardQuery)}</EmptyState>
-            )}
-            {cards.map((card) => {
-              const inserted = insertedCounts.get(card.id) ?? 0
-              const summary = cardSummary(card)
-              const tags = card.tags.slice(0, 2)
-              const isCurrent = selectedCardIds.includes(card.id)
-              return (
-                <button
-                  type="button"
-                  key={card.id}
-                  className="side-card"
-                  draggable
-                  onDragStart={(event) => {
-                    event.dataTransfer.setData('application/x-mn-card', card.id)
-                    event.dataTransfer.setData('text/plain', card.id)
-                    event.dataTransfer.effectAllowed = 'copy'
-                    setDraggedCard(card)
-                  }}
-                  onDragEnd={() => takeDraggedCard()}
-                  onClick={() => onInsertCard(card)}
-                  title={
-                    inserted > 0
-                      ? `正文已有 ${inserted} 处引用，点击再插入一份`
-                      : '点击插入到光标位置，或拖入正文'
-                  }
-                >
-                  <span className="side-card-accent" data-kind={card.kind} />
-                  <span className="side-card-body">
-                    <CardHeading summary={summary} className="side-card-title" />
-                    {summary.body && <span className="side-card-excerpt">{summary.body}</span>}
-                    {summary.detail && <span className="side-card-meta">{summary.detail}</span>}
-                    {(isCurrent || inserted > 0 || tags.length > 0) && (
-                      <span className="side-card-tags">
-                        {isCurrent && <span className="mn-tag is-current">当前</span>}
-                        {inserted > 0 && (
-                          <span className="mn-tag is-inserted">
-                            <Check size={10} strokeWidth={2.4} />
-                            {inserted > 1 ? `已插入 ${inserted}` : '已插入'}
-                          </span>
-                        )}
-                        {tags.map((tag) => (
-                          <span className="mn-tag" key={tag}>
-                            {tag}
-                          </span>
-                        ))}
-                      </span>
-                    )}
-                  </span>
-                </button>
-              )
-            })}
-            </div>
+            <CardVirtualList
+              className="card-list"
+              scrollerRef={cardScrollerRef}
+              cards={cards}
+              onVisible={onEnsureCards}
+              empty={
+                loadingCards ? (
+                  <EmptyState className="sidebar-empty">正在读取卡片…</EmptyState>
+                ) : (
+                  <EmptyState className="sidebar-empty">
+                    {emptyMessage(connection, cardQuery)}
+                  </EmptyState>
+                )
+              }
+              renderRow={(card) => (
+                <SideCardRow
+                  card={card}
+                  inserted={insertedCounts.get(card.id) ?? 0}
+                  isCurrent={selectedSet.has(card.id)}
+                  onInsert={onInsertCard}
+                />
+              )}
+            />
             <span className={'card-fade is-top' + (cardFadeTop ? ' is-visible' : '')} />
             <span className={'card-fade is-bottom' + (cardFadeBottom ? ' is-visible' : '')} />
           </div>
@@ -399,17 +350,6 @@ export function Sidebar({
         </div>
       )}
 
-      <ConfirmDialog
-        open={pendingDelete !== null}
-        title={`删除「${pendingDelete?.title || '未命名文稿'}」？`}
-        description="正文与卡片引用会一并移除，此操作不可撤销。"
-        confirmLabel="删除文稿"
-        onConfirm={() => {
-          if (pendingDelete) onDeleteDocument(pendingDelete.id)
-          setPendingDelete(null)
-        }}
-        onCancel={closeConfirm}
-      />
     </aside>
   )
 }

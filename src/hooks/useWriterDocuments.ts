@@ -180,7 +180,8 @@ export function useWriterDocuments(onStorageFailure: () => void) {
     [flushSave],
   )
 
-  const addDocument = useCallback((title: string, content: JSONContent) => {
+  const addDocument = useCallback(
+    (title: string, content: JSONContent, folderId: string | null = null) => {
     flushSave()
     const now = Date.now()
     const doc: WriterDocument = {
@@ -189,6 +190,8 @@ export function useWriterDocuments(onStorageFailure: () => void) {
       content,
       createdAt: now,
       updatedAt: now,
+      folderId,
+      tags: [],
     }
     const next = [doc, ...documentsRef.current]
     documentsRef.current = next
@@ -196,10 +199,33 @@ export function useWriterDocuments(onStorageFailure: () => void) {
     setActiveId(doc.id)
     persistActiveId(doc.id)
     return doc
-  }, [flushSave])
+    },
+    [flushSave],
+  )
 
-  const newDocument = useCallback(() => {
-    return addDocument('未命名文稿', EMPTY_DOC)
+  /** 整体改写文稿集合，供归类这类批量改动使用。 */
+  const updateDocuments = useCallback(
+    (updater: (documents: WriterDocument[]) => WriterDocument[]) => {
+      const next = updater(documentsRef.current)
+      if (next === documentsRef.current) return
+      documentsRef.current = next
+      setDocuments(next)
+    },
+    [],
+  )
+
+  /** 改写一份文稿的属性，不触碰正文。 */
+  const updateDocument = useCallback(
+    (id: string, patch: Partial<WriterDocument>) => {
+      updateDocuments((documents) =>
+        documents.map((doc) => (doc.id === id ? { ...doc, ...patch } : doc)),
+      )
+    },
+    [updateDocuments],
+  )
+
+  const newDocument = useCallback((folderId: string | null = null) => {
+    return addDocument('未命名文稿', EMPTY_DOC, folderId)
   }, [addDocument])
 
   const importDocument = useCallback(
@@ -308,6 +334,8 @@ export function useWriterDocuments(onStorageFailure: () => void) {
     reload,
     selectDocument,
     newDocument,
+    updateDocument,
+    updateDocuments,
     importDocument,
     deleteDocument,
     renameDocument,

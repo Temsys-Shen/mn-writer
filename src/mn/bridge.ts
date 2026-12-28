@@ -1,9 +1,22 @@
-import type { MnAdapter, MnCard, MnConnection } from '../types'
+import type { MnAdapter, MnConnection } from '../types'
 import { filterCards as filterCardsByQuery } from '../lib/cardSearch'
-import { loadCards, loadNativeStudySetCards, loadTree, type MindNode } from './cards'
+import { loadCardDirect, loadCards, loadNativeCardBatch, loadTree } from './cards'
+import { skeletonCard } from './cardShape'
+import {
+  beginCardTopic,
+  commitCardTopic,
+  failCardTopic,
+  getCardSnapshot,
+  hasCardDetail,
+  mergeCardDetails,
+  readCard,
+  readTopicSkeletons,
+  subscribeCards,
+} from './cardStore'
 import { searchLibrary as searchLibraryInMn } from './library'
 import { callNative, nativeBridgeAvailable } from './native'
-import { hostOn } from './host'
+import { hasNativeBridge, hostOn } from './host'
+import { watchStudySet } from './studySet'
 import {
   BridgeCallError,
   BridgeUnavailableError,
@@ -28,15 +41,35 @@ interface ContextResponse {
 
 const LIVE_EVENTS = ['excerpt', 'comments', 'synced', 'undo', 'imported']
 
+/** 嵌入形态下待推送的卡片标识。 */
+let pendingPush: string[] = []
+let pushTimer: number | null = null
+
+/**
+ * 把视口里待读的卡片攒成一批再发。
+ *
+ * 发一次就是一次协议跳转，
+ * 滚动过程中逐次发送会把页面拖住。
+ */
+function queueCardPush(ids: string[]): void {
+  for (const id of ids) {
+    if (!pendingPush.includes(id)) pendingPush.push(id)
+  }
+  if (pushTimer !== null) return
+  pushTimer = window.setTimeout(() => {
+    pushTimer = null
+    const batch = pendingPush.slice(0, 24)
+    pendingPush = []
+    if (batch.length === 0) return
+    void callNative('cards:push', { noteIds: batch }, 15_000).catch(() => undefined)
+  }, 120)
+}
+
 function describeError(error: unknown): string {
   if (error instanceof BridgeUnavailableError) return '当前页面没有 MarginNote 桥接'
   if (error instanceof BridgeCallError) return error.message
   if (error instanceof Error) return error.message
   return '无法读取 MarginNote 数据'
-}
-
-function filterCards(cards: MnCard[], query: string | undefined): MnCard[] {
-  return filterCardsByQuery(cards, query)
 }
 
 export function createBridgeAdapter(): MnAdapter {
@@ -45,11 +78,8 @@ export function createBridgeAdapter(): MnAdapter {
   let live = false
   let eventsBound = false
   let requestSeq = 0
-  const cardCache = new Map<
-    string,
-    { cards: MnCard[]; truncated: boolean; topicTitle?: string; complete: boolean; nodes?: MindNode[] }
-  >()
-  const refreshesInFlight = new Set<string>()
+  /** 正在读取详情的卡片，避免同一张卡片被读多次。 */
+  const detailInFlight = new Set<string>()
   const connectionListeners = new Set<() => void>()
   const changeListeners = new Set<() => void>()
 
@@ -59,72 +89,19 @@ export function createBridgeAdapter(): MnAdapter {
     for (const listener of connectionListeners) listener()
   }
 
-  const refreshNativeCards = (
-    activeTopic: string,
-    nodes: MindNode[],
-    truncated: boolean,
-    topicTitle: string | undefined,
-    apiVersion: string | undefined,
-  ) => {
-    if (refreshesInFlight.has(activeTopic)) return
-    refreshesInFlight.add(activeTopic)
-    void (async () => {
-      try {
-        const skeletons = cardCache.get(activeTopic)?.cards ?? []
-        const merged = new Map(skeletons.map((card) => [card.id, card]))
-        const detailed = await loadNativeStudySetCards(nodes, (batch) => {
-          for (const card of batch) merged.set(card.id, card)
-          const cards = nodes
-            .map((node) => merged.get(node.noteid))
-            .filter((card): card is MnCard => Boolean(card))
-          cardCache.set(activeTopic, {
-            cards,
-            truncated,
-            topicTitle,
-            complete: false,
-            nodes,
-          })
-          commitConnection({
-            state: 'connected',
-            topicId: activeTopic,
-            topicTitle,
-            apiVersion,
-            cardCount: cards.length,
-            truncated,
-            live,
-          })
-          for (const listener of changeListeners) listener()
-        })
-        const completeCards = new Map(skeletons.map((card) => [card.id, card]))
-        for (const card of detailed) completeCards.set(card.id, card)
-        const cards = nodes
-          .map((node) => completeCards.get(node.noteid))
-          .filter((card): card is MnCard => Boolean(card))
-        cardCache.set(activeTopic, {
-          cards,
-          truncated,
-          topicTitle,
-          complete: true,
-          nodes,
-        })
-        commitConnection({
-          state: 'connected',
-          topicId: activeTopic,
-          topicTitle,
-          apiVersion,
-          cardCount: cards.length,
-          truncated,
-          live,
-        })
-        for (const listener of changeListeners) listener()
-      } finally {
-        refreshesInFlight.delete(activeTopic)
-      }
-    })()
+  const notifyChange = () => {
+    for (const listener of changeListeners) listener()
   }
 
-  const commitConnection = (next: MnConnection) => {
-    setConnection(next)
+  const readTopicTitle = async (activeTopic: string): Promise<string | undefined> => {
+    try {
+      const context = await callBridge<ContextResponse>('/context', undefined, 2_500)
+      const studySet = context.studySet
+      if (studySet?.topicid === activeTopic) return studySet.title?.trim() || undefined
+    } catch {
+      // 旧版 MarginNote 没有 /context，学习集标题按缺省处理。
+    }
+    return undefined
   }
 
   const bindEvents = () => {
@@ -137,23 +114,19 @@ export function createBridgeAdapter(): MnAdapter {
             live = true
             if (connection.state === 'connected') setConnection({ ...connection, live: true })
           }
-          for (const listener of changeListeners) listener()
+          notifyChange()
         })
       } catch {
         // 未在插件清单里声明的事件收不到推送，按静默模式继续。
       }
     }
-  }
-
-  const readTopicTitle = async (activeTopic: string): Promise<string | undefined> => {
-    try {
-      const context = await callBridge<ContextResponse>('/context', undefined, 2_500)
-      const studySet = context.studySet
-      if (studySet?.topicid === activeTopic) return studySet.title?.trim() || undefined
-    } catch {
-      // 旧版 MarginNote 没有 /context，学习集标题按缺省处理。
-    }
-    return undefined
+    // 学习集切换由原生生命周期事件触发，轮询只做兜底。
+    watchStudySet(
+      () => topicId,
+      () => {
+        notifyChange()
+      },
+    )
   }
 
   return {
@@ -173,6 +146,7 @@ export function createBridgeAdapter(): MnAdapter {
             state: 'error',
             message: '当前 MarginNote 版本缺少学习集接口，请更新 MarginNote',
           })
+          failCardTopic()
           return []
         }
 
@@ -180,75 +154,77 @@ export function createBridgeAdapter(): MnAdapter {
         const activeTopic = ui.state?.topicid
         if (!activeTopic) {
           topicId = null
+          failCardTopic()
           commit({ state: 'empty', reason: '打开一个学习集后，卡片会出现在这里' })
           return []
         }
 
         topicId = activeTopic
-        const cached = cardCache.get(activeTopic)
-        if (cached) {
-          commit({
-            state: 'connected',
-            topicId: activeTopic,
-            topicTitle: cached.topicTitle,
-            apiVersion: capabilities.bridgeApiVersion,
-            cardCount: cached.cards.length,
-            truncated: cached.truncated,
-            live,
-          })
-          if (!cached.complete && cached.nodes) {
-            refreshNativeCards(
-              activeTopic,
-              cached.nodes,
-              cached.truncated,
-              cached.topicTitle,
-              capabilities.bridgeApiVersion,
-            )
-          }
-          return filterCards(cached.cards, query?.trim().toLowerCase())
-        }
+        bindEvents()
+        // 先用缓存的骨架把列表顶起来，脑图读回来以后再替换。
+        beginCardTopic(activeTopic, readTopicSkeletons(activeTopic) ?? [])
+        commit({
+          state: 'connected',
+          topicId: activeTopic,
+          apiVersion: capabilities.bridgeApiVersion,
+          cardCount: getCardSnapshot().cards.length,
+          truncated: false,
+          live,
+        })
+
         const [topicTitle, tree] = await Promise.all([
           readTopicTitle(activeTopic),
           loadTree(activeTopic),
         ])
-        const skeletons: MnCard[] = tree.nodes.map((node) => ({
-          id: node.noteid,
-          title: node.title ?? '',
-          preview: node.preview,
-          excerpt: node.preview ?? '',
-          comments: [],
-          tags: [],
-          kind: 'note',
-        }))
-        cardCache.set(activeTopic, {
-          cards: skeletons,
-          truncated: tree.truncated,
-          topicTitle,
-          complete: false,
-          nodes: tree.nodes,
-        })
-        bindEvents()
+        if (seq !== requestSeq || topicId !== activeTopic) {
+          return filterCardsByQuery(getCardSnapshot().cards, query?.trim().toLowerCase())
+        }
+        commitCardTopic(activeTopic, tree.nodes.map(skeletonCard))
         commit({
           state: 'connected',
           topicId: activeTopic,
           topicTitle,
           apiVersion: capabilities.bridgeApiVersion,
-          cardCount: skeletons.length,
+          cardCount: tree.nodes.length,
           truncated: tree.truncated,
           live,
         })
-        refreshNativeCards(
-          activeTopic,
-          tree.nodes,
-          tree.truncated,
-          topicTitle,
-          capabilities.bridgeApiVersion,
-        )
-        return filterCards(skeletons, query?.trim().toLowerCase())
+        return filterCardsByQuery(getCardSnapshot().cards, query?.trim().toLowerCase())
       } catch (error) {
         commit({ state: 'error', message: describeError(error) })
         return []
       }
+    },
+    getCardsSnapshot() {
+      return getCardSnapshot()
+    },
+    subscribeCards(listener: () => void) {
+      return subscribeCards(listener)
+    },
+    async ensureCard(id: string) {
+      if (!id) return null
+      if (hasCardDetail(id)) return readCard(id)
+      // 同一张卡片已经在读时直接给出骨架，不重复发起请求。
+      if (detailInFlight.has(id)) return readCard(id)
+      detailInFlight.add(id)
+      const card = await loadCardDirect(id)
+      detailInFlight.delete(id)
+      if (card) mergeCardDetails([card])
+      return card ?? readCard(id)
+    },
+    async ensureCards(ids: string[]) {
+      // 视口里的卡片一次读完，宿主调用次数与滚动次数成正比，
+      // 而不是与卡片总数成正比。
+      const wanted = ids.filter((id) => Boolean(id) && !hasCardDetail(id))
+      if (wanted.length === 0) return
+      // 嵌入形态下页面读到数据要走一次协议跳转，
+      // 原生层能直连数据库，因此由原生层读好再推过来。
+      if (!hasNativeBridge()) {
+        queueCardPush(wanted.slice(0, 24))
+        return
+      }
+      const cards = await loadNativeCardBatch(wanted)
+      if (cards.length > 0) mergeCardDetails(cards)
     },
     async getCards(ids: string[]) {
       try {

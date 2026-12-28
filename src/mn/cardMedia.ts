@@ -121,17 +121,23 @@ export function collectMedia(parts: MediaPart[] | undefined, texts: string[]): C
     if (media.hash && !byHash.has(media.hash)) byHash.set(media.hash, media)
   }
 
-  for (const text of texts) {
-    for (const ref of readMediaRefs(text)) {
-      if (byHash.has(ref.hash)) continue
-      const media: MnMedia = {
-        hash: ref.hash,
-        kind: 'image',
-        mimeType: ref.mimeType,
-        alt: '图片',
+  // 二进制条目一张都没取到时，才用正文里的图片引用单独成项。
+  // 摘录正文里会残留图片引用，据此成项会凭空多出一张读不到的图片，
+  // 纯文字摘录也会因此被当成图片卡片。
+  if (source.length > 0 && items.length === 0) {
+    for (const text of texts) {
+      for (const ref of readMediaRefs(text)) {
+        const key = ref.hash.toLowerCase()
+        if (byHash.has(key)) continue
+        const media: MnMedia = {
+          hash: ref.hash,
+          kind: 'image',
+          mimeType: ref.mimeType,
+          alt: '图片',
+        }
+        items.push(media)
+        byHash.set(key, media)
       }
-      items.push(media)
-      byHash.set(ref.hash, media)
     }
   }
 

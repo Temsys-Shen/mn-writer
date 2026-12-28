@@ -102,9 +102,9 @@ var __MN_WRITER_CARD__ = (function () {
     for (var index = 0; index < segments.length; index += 1) {
       var hash = segments[index].trim();
       if (!hash) continue;
-      // 清单里的项不一定都有字节。有的项是笔迹或已失效的引用，
-      // 取不到字节的项不要交给页面，否则页面显示读取失败。
-      if (!hasMediaBytes(hash)) continue;
+      // 这里不取回字节。判断某个哈希有没有字节要把整张图片读进内存，
+      // 卡片数量一多就是几十上百兆的读取，读卡因此被拖住。
+      // 字节由页面在卡片真正显示时按需取回，取不到时那一项显示读取失败。
       parts.push({
         index: parts.length,
         contentId: hash,
@@ -117,36 +117,6 @@ var __MN_WRITER_CARD__ = (function () {
       });
     }
     return parts;
-  }
-
-  /** 判断某个哈希能不能取到字节。 */
-  function hasMediaBytes(hash) {
-    try {
-      var data = Database.sharedInstance().getMediaByHash(hash);
-      return Boolean(data) && Number(data.length()) > 0;
-    } catch (error) {
-      return false;
-    }
-  }
-
-  /** 探针：记录媒体清单里每一项的取回情况。 */
-  function probeMediaList(note) {
-    if (typeof __MN_WRITER_LOG__ === "undefined" || !__MN_WRITER_LOG__.probe) return;
-    var list = textOf(note, "mediaList");
-    if (!list) return;
-    var segments = list.split("-");
-    for (var index = 0; index < segments.length; index += 1) {
-      var hash = segments[index].trim();
-      if (!hash) continue;
-      var length;
-      try {
-        var data = Database.sharedInstance().getMediaByHash(hash);
-        length = data ? Number(data.length()) : 0;
-      } catch (error) {
-        length = -1;
-      }
-      __MN_WRITER_LOG__.probe("媒体项 " + hash.slice(0, 40) + " 字节=" + length);
-    }
   }
 
   function readCard(noteId, isExcerpt) {
@@ -169,19 +139,8 @@ var __MN_WRITER_CARD__ = (function () {
     // 页面据此按哈希取回图片。
     if (notes && notes !== excerpt) texts.push({ index: texts.length, text: notes });
     var parts = mediaParts(note, noteId);
-    probeMediaList(note);
     var page = member(note, "startPage");
     var colorIndex = member(note, "colorIndex");
-    if (typeof __MN_WRITER_LOG__ !== "undefined" && __MN_WRITER_LOG__.probe) {
-      __MN_WRITER_LOG__.probe(
-        "卡片文本 摘录文字=[" +
-          String(excerpt) +
-          "] 笔记正文=[" +
-          String(notes).slice(0, 200) +
-          "] 媒体项数=" +
-          parts.length,
-      );
-    }
     return {
       noteid: textOf(note, "noteId") || String(noteId),
       found: true,
@@ -211,9 +170,13 @@ var __MN_WRITER_CARD__ = (function () {
   function readCards(noteIds, isExcerpt) {
     var items = [];
     var ids = Array.isArray(noteIds) ? noteIds : [];
+    var startedAt = Date.now();
     for (var index = 0; index < ids.length; index += 1) {
       var card = readCard(ids[index], isExcerpt);
       if (card) items.push(card);
+    }
+    if (typeof __MN_WRITER_LOG__ !== "undefined" && __MN_WRITER_LOG__.measure) {
+      __MN_WRITER_LOG__.measure("直读 " + ids.length + " 张卡片", startedAt, 120);
     }
     return { items: items };
   }

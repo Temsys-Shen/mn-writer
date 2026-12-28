@@ -7,19 +7,19 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
+  AppWindow,
+  CopyPlus,
   Download,
-  Feather,
   FileJson,
-  FileOutput,
   FileText,
-  LayoutGrid,
+  Focus,
+  GalleryVerticalEnd,
+  ListCollapse,
   Monitor,
   Moon,
   MoreHorizontal,
-  PictureInPicture2,
-  Plus,
   RefreshCw,
-  Rows3,
+  Share,
   Sun,
   Upload,
 } from 'lucide-react'
@@ -118,7 +118,7 @@ export function TopBarFan({
       key: 'insert',
       label: '插入卡片',
       short: '插入卡片',
-      icon: <Plus size={16} strokeWidth={2} />,
+      icon: <CopyPlus size={16} strokeWidth={2} />,
       onSelect: onInsertCard,
     },
   ]
@@ -135,7 +135,12 @@ export function TopBarFan({
         key: 'card-view',
         label: `卡片视图：${cardView === 'compact' ? '简洁' : '完整'}`,
         short: '卡片视图',
-        icon: cardView === 'compact' ? <Rows3 size={16} strokeWidth={1.8} /> : <LayoutGrid size={16} strokeWidth={1.8} />,
+        icon:
+          cardView === 'compact' ? (
+            <ListCollapse size={16} strokeWidth={1.8} />
+          ) : (
+            <GalleryVerticalEnd size={16} strokeWidth={1.8} />
+          ),
         onSelect: onToggleCardView,
       },
     )
@@ -155,7 +160,7 @@ export function TopBarFan({
       key: 'focus',
       label: '进入专注',
       short: '专注',
-      icon: <Feather size={16} strokeWidth={1.8} />,
+      icon: <Focus size={16} strokeWidth={1.8} />,
       onSelect: onToggleFocus,
     },
   )
@@ -164,16 +169,16 @@ export function TopBarFan({
       key: 'surface',
       label: '回到浮动窗口',
       short: '浮动窗口',
-      icon: <PictureInPicture2 size={16} strokeWidth={1.8} />,
+      icon: <AppWindow size={16} strokeWidth={1.8} />,
       onSelect: onToggleSurface,
     })
   }
   items.push({
-    key: 'export',
-    label: '导出与备份',
-    short: '导出',
-    icon: <FileOutput size={16} strokeWidth={1.8} />,
-    onSelect: () => setExportOpen((value) => !value),
+      key: 'export',
+      label: '导出与备份',
+      short: '导出',
+      icon: <Share size={16} strokeWidth={1.8} />,
+      onSelect: () => setExportOpen((value) => !value),
   })
 
   return (

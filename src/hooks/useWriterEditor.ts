@@ -146,14 +146,10 @@ export function useWriterEditor({
           dragover: (_view, event) => {
             const transfer = (event as DragEvent).dataTransfer
             if (!transfer || !canAcceptDrop(transfer)) return false
-            // 悬停时提示可以放入，插入位置由落点决定。
+            // 悬停时声明可以放入，插入位置由落点决定。
+            // 不加任何高亮：虚线框既多余，拖拽取消时又撤不掉。
             event.preventDefault()
             if (transfer.dropEffect) transfer.dropEffect = 'copy'
-            _view.dom.classList.add('is-drop-target')
-            return false
-          },
-          dragleave: (view) => {
-            view.dom.classList.remove('is-drop-target')
             return false
           },
         },
@@ -178,7 +174,6 @@ export function useWriterEditor({
           const payload = parseDrop(transfer)
           if (!payload) return false
           event.preventDefault()
-          view.dom.classList.remove('is-drop-target')
 
           // 读卡与创建摘录要等待宿主响应，放到后台完成。
           void insertDroppedPayload(current, position, payload)

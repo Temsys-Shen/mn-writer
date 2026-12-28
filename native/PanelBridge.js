@@ -17,6 +17,12 @@ var __MN_WRITER_PANEL__ = (function () {
       },
       getStudy: studyController,
     });
+    // 嵌入形态下把面板搬到脑图区上方。
+    __MN_WRITER_OCCUPANCY__.configure({
+      getPanel: function () {
+        return panel;
+      },
+    });
 
     function studyController() {
       try {
@@ -117,6 +123,11 @@ var __MN_WRITER_PANEL__ = (function () {
      */
     function lockNativeDrag() {
       if (!panel) return false;
+      if (__MN_WRITER_OCCUPANCY__.isOccupied()) {
+        // 嵌入形态下面板铺满脑图区，拖动不应当移动窗口。
+        __MN_WRITER_DRAG_GUARD__.disable(panel);
+        return false;
+      }
       try {
         if (!__MN_WRITER_DRAG_GUARD__.disable(panel)) {
           console.log("[MN Writer] 未找到宿主拖动手势");
@@ -141,6 +152,12 @@ var __MN_WRITER_PANEL__ = (function () {
         LAYOUT_INTERVAL_SECONDS,
         true,
         function () {
+          if (__MN_WRITER_OCCUPANCY__.isOccupied()) {
+            // 嵌入形态下面板跟随脑图区的尺寸。
+            var mapTarget = __MN_WRITER_EMBEDDED_VIEW__.mapTarget(studyController());
+            __MN_WRITER_OCCUPANCY__.follow(mapTarget && mapTarget.host);
+            return;
+          }
           if (__MN_WRITER_DRAG_GUARD__.dragging()) return;
           if (__MN_WRITER_DRAG_GUARD__.consumeMove()) layout.detach();
           layout.enforce();
@@ -186,11 +203,14 @@ var __MN_WRITER_PANEL__ = (function () {
     }
 
     function post(event, data) {
-      if (!panel) return;
-      try {
-        panel.post(event, data);
-      } catch (error) {
-        console.log("[MN Writer] 推送事件失败：" + error);
+      // 浮动面板与嵌入视图是两个接收方，
+      // 浮动面板没打开时嵌入视图仍要收到推送。
+      if (panel) {
+        try {
+          panel.post(event, data);
+        } catch (error) {
+          console.log("[MN Writer] 推送事件失败：" + error);
+        }
       }
       // 嵌入态的视图也订阅同一批事件，由原生层转发。
       if (__MN_WRITER_EMBEDDED_VIEW__ && __MN_WRITER_EMBEDDED_VIEW__.isOpen()) {
@@ -302,6 +322,7 @@ var __MN_WRITER_PANEL__ = (function () {
       isOpen: isOpen,
       layout: function () {
         if (__MN_WRITER_DRAG_GUARD__.dragging()) return null;
+        if (__MN_WRITER_OCCUPANCY__.isOccupied()) return null;
         return layout.enforce();
       },
       safeSize: safeSize,

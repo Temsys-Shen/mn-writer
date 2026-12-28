@@ -43,6 +43,9 @@ const SUGGEST_LIMIT = 4
 /** 段落停止输入以后再检索，避免每次击键都请求宿主。 */
 const SUGGEST_DELAY = 420
 
+/** 空的词集合。引用稳定，不会触发重算。 */
+const EMPTY_WORDS = new Set<string>()
+
 /** 卡片文字里出现的概念词。 */
 function wordsOf(cards: MnCard[]): Set<string> {
   const words = new Set<string>()
@@ -60,20 +63,31 @@ export function useLibrarySuggest({
   const adapter = useMemo(() => getAdapter(), [])
   const [state, setState] = useState<LibrarySuggestState>(INITIAL_STATE)
   const sequence = useRef(0)
-  const learningWords = useMemo(() => wordsOf(cards), [cards])
   const coveredWords = useMemo(() => wordsOf(hits.map((hit) => hit.card)), [hits])
-  const learningIds = useMemo(() => new Set(cards.map((card) => card.id)), [cards])
   const paragraph = context?.paragraph ?? ''
+
+  /**
+   * 学习集里出现过的概念词。
+   *
+   * 逐卡分词在主线程上很慢，卡片数量一多就是持续的开销。
+   * 没有段落上下文时不必算，缺料检索本来也不会发起。
+   */
+  const knownWords = useMemo(
+    () => (paragraph ? wordsOf(cards) : EMPTY_WORDS),
+    [cards, paragraph],
+  )
 
   // 段落里最长的词是作者正在写的内容。命中卡片没有提到这个词，
   // 并且学习集里也没有这个词，说明材料缺失。
   const key = longestConceptWord(paragraph)
-  const missing = key !== '' && !coveredWords.has(key) && !learningWords.has(key)
+  const missing = key !== '' && !coveredWords.has(key) && !knownWords.has(key)
   const known = useMemo(
-    () => new Set([...coveredWords, ...learningWords]),
-    [coveredWords, learningWords],
+    () => new Set([...coveredWords, ...knownWords]),
+    [coveredWords, knownWords],
   )
   const query = missing ? pickGapQuery(paragraph, known) : ''
+  /** 学习集里的卡片标识，用来排除已经在学习集里的命中。 */
+  const learningIds = useMemo(() => new Set(cards.map((card) => card.id)), [cards])
 
   useEffect(() => {
     if (!query) return

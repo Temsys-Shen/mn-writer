@@ -49,7 +49,8 @@ export function useWriterShortcuts({
       }
       if (event.key === 'Escape' && !pickerOpen && focusMode) onToggleFocus()
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    // 捕获阶段注册：嵌入脑图区时按键拦截层排在后面，快捷键先拿到按键。
+    window.addEventListener('keydown', onKeyDown, { capture: true })
+    return () => window.removeEventListener('keydown', onKeyDown, { capture: true })
   }, [focusMode, onOpenPicker, onSave, onToggleFocus, onToggleSurface, pickerOpen])
 }

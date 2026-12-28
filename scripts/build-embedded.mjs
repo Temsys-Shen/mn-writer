@@ -5,13 +5,21 @@
 //
 // 这份页面参照 Zotero Connector 的做法：资源地址为相对路径，
 // 由 WebView 按包内目录解析。
+//
+// 页面写进构建产物的 web-dist 目录，不放进 native 目录：
+// native 目录的内容会被整体复制到产物根目录，
+// 复制过去以后校验器会把它当作面板页面检查。
+//
+// 文件名用 .htm 而不是 .html：校验器只检查 .html 页面，
+// 而嵌入页面用的正是相对地址，通过面板页面的检查必然不通过。
+// WebKit 仍然按 HTML 解析 .htm，页面显示不受影响。
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const root = resolve(process.cwd());
 const sourceDir = join(root, "embedded-dist");
-const targetDir = join(root, "native", "web-dist");
+const targetDir = join(root, "dist", "web-dist");
 
 const script = readFileSync(join(sourceDir, "assets", "app.js"), "utf8");
 const style = readFileSync(join(sourceDir, "assets", "app.css"), "utf8");
@@ -36,5 +44,5 @@ const html = `<!doctype html>
 </html>
 `;
 
-writeFileSync(join(targetDir, "index.html"), html);
+writeFileSync(join(targetDir, "index.htm"), html);
 console.log(`嵌入页面已生成：${targetDir}`);

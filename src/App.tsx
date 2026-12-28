@@ -18,6 +18,7 @@ import { createExtensions } from './editor/extensions'
 import { registerSlashActions, slashActions } from './editor/slashActions'
 import { useDocumentInsertions } from './hooks/useDocumentInsertions'
 import { useDocumentExport } from './hooks/useDocumentExport'
+import { useDocumentOrganizer } from './hooks/useDocumentOrganizer'
 import { useCardLibrary } from './hooks/useCardLibrary'
 import { useCardRefresh } from './hooks/useCardRefresh'
 import { useCardFocus } from './hooks/useCardFocus'
@@ -36,6 +37,7 @@ import { useHints } from './hooks/useHints'
 import { useSurfaceGuard } from './hooks/useSurfaceGuard'
 import { useDocumentLoad } from './hooks/useDocumentLoad'
 import { useEditorCrossReference } from './hooks/useEditorCrossReference'
+import { useEmbeddedKeyboard } from './hooks/useEmbeddedKeyboard'
 import { useEmbeddedPanels } from './hooks/useEmbeddedPanels'
 import { EmbeddedPanels } from './components/EmbeddedPanels'
 import { getCardViewMode, setCardViewMode, subscribeCardView } from './lib/cardView'
@@ -51,9 +53,11 @@ import { jumpToOutline, jumpToPosition } from './lib/outline'
 import { subscribeRelatedCards } from './lib/relatedCardsEvent'
 import { usePanelSizeRestore } from './hooks/usePanelSizeRestore'
 import { useWriterShortcuts } from './hooks/useWriterShortcuts'
+import { useIdleValue } from './hooks/useThrottledValue'
 import { useWriterTheme } from './hooks/useWriterTheme'
 import { isCompactLayout, watchCompactLayout } from './lib/layout'
 import { getAdapter } from './mn'
+import { usePushedCards } from './mn/usePushedCards'
 import type { MnCard, OutlineItem } from './types'
 
 export default function App() {
@@ -68,6 +72,8 @@ export default function App() {
   const [relatedTarget, setRelatedTarget] = useState<MnCard | null>(null)
 
   const adapter = useMemo(() => getAdapter(), [])
+  // 嵌入形态下原生层把读好的卡片推过来，页面不必发起协议跳转。
+  usePushedCards()
   // 形态切换会打开另一份页面，切换前要把本侧没写盘的内容写盘。
   const { guard: guardSurface, bind: bindFlushSave } = useSurfaceGuard()
   const surface = useSurface(guardSurface)
@@ -98,7 +104,11 @@ export default function App() {
     renameDocument,
     recordCardUsage,
     setCardFeedback,
+    updateDocuments,
   } = useWriterDocuments(handleStorageFailure)
+
+  /** 文件夹与标签的归类操作。 */
+  const organizer = useDocumentOrganizer({ onUpdateDocuments: updateDocuments, onStorageFailure: handleStorageFailure })
 
   const scheduleSaveRef = useRef<(content: JSONContent, quiet?: boolean) => void>(() => undefined)
   useEffect(() => {
@@ -202,11 +212,22 @@ export default function App() {
   const {
     cards: allCards,
     loading: loadingCards,
+    ensureCards,
     refresh: refreshCards,
   } = useCardLibrary(adapter)
 
+  /**
+   * 索引的输入。
+   *
+   * 详情按批到达，每批都重建相关度、概念与联想三份索引会拖垮界面。
+   * 索引的输入因此等到页面空闲时再放行，
+   * 卡片一批批到达也不会在主线程上连续重建。
+   * 骨架阶段就用标题与预览参与检索，相关面板在详情读完前照样有内容。
+   */
+  const indexCards = useIdleValue(allCards, 800)
+
   /** 旧快照里的假标题按学习集里的真实标题补齐。 */
-  useSnapshotSync({ editor, cards: allCards, revision: loadedRevision })
+  useSnapshotSync({ editor, cards: indexCards, revision: loadedRevision })
 
   useEffect(() => {
     const unwatch = watchCompactLayout((compact) => {
@@ -242,10 +263,10 @@ export default function App() {
 
   /** 引用与学习集卡片的对应关系由插件维护，界面层从插件状态读取。 */
   useEffect(() => {
-    setCitationCards(allCards)
+    setCitationCards(indexCards)
     if (!editor) return
     editor.view.dispatch(editor.state.tr.setMeta(citationPluginKey, {}))
-  }, [allCards, editor])
+  }, [indexCards, editor])
 
   const citationIndex = useEditorState({
     editor,
@@ -263,7 +284,7 @@ export default function App() {
     associations,
     evidence: evidenceHits,
     suggest,
-  } = useWritingEvidence(editor, allCards, insertedCardIds, {
+  } = useWritingEvidence(editor, indexCards, insertedCardIds, {
     feedback,
     usage: usageCounts,
     citationIndex,
@@ -369,6 +390,9 @@ export default function App() {
     },
   })
 
+  // 嵌入脑图区时把键盘事件留在页面里，避免透传到下层脑图。
+  useEmbeddedKeyboard(surface.mode === 'embedded')
+
   /** 在 MarginNote 的脑图里定位到指定卡片。 */
   const focusCard = useCardFocus(adapter, setToast)
 
@@ -431,6 +455,7 @@ export default function App() {
       onSelectDocument={handleSelectDocument}
       onNewDocument={newDocument}
       onDeleteDocument={deleteDocument}
+      organizer={organizer}
       onCardQuery={setCardQuery}
       onInsertCard={insertCard}
       onSelectOutline={selectOutline}
@@ -452,6 +477,7 @@ export default function App() {
       onInsertNote={onInsertNote}
       onOpenDocument={onOpenDocument}
       onSelectCitation={handleSelectCitation}
+      onEnsureCards={ensureCards}
     />
   )
 
@@ -534,6 +560,7 @@ export default function App() {
         onClose={() => setPickerOpen(false)}
         onInsert={insertCard}
         selectedCardIds={selectedCardIds}
+        onEnsureCards={ensureCards}
       />
 
       <CrossRefPicker

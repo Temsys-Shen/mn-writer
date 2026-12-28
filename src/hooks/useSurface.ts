@@ -47,22 +47,47 @@ export function useSurface(beforeSwitch?: () => void | Promise<void>): SurfaceCo
     const unbind = bindSurfaceEvents()
 
     // 脑图区随学习集的打开与关闭而存在，可用性需要定期复查。
+    let checking = false
     const check = () => {
-      void readEmbedState().then((state) => {
-        setMode(state.mode)
-        setReady(true)
-        // 脑图区视图是否已建立，与脑图区本身是否存在是两件事。
-        // 按钮在脑图区存在时就要显示，切换时才去建立视图。
-        setAvailable(state.available)
-      })
+      // 上一轮还没有结果时不再发新的请求。
+      if (checking) return
+      checking = true
+      void readEmbedState()
+        .then((state) => {
+          setMode(state.mode)
+          setReady(true)
+          // 脑图区视图是否已建立，与脑图区本身是否存在是两件事。
+          // 按钮在脑图区存在时就要显示，切换时才去建立视图。
+          setAvailable(state.available)
+        })
+        .finally(() => {
+          checking = false
+        })
     }
     check()
-    const timer = window.setInterval(check, 2000)
+    // 形态与可用性由宿主事件推来，
+    // 轮询只在事件迟迟不到时兜一次。
+    // 嵌入形态下一次轮询就是一次协议跳转，
+    // 跳转会打断页面当前的脚本执行，界面因此卡顿。
+    let pollCount = 0
+    const timer = window.setInterval(() => {
+      pollCount += 1
+      // 前几次快速复查形态，之后放到很长的间隔。
+      if (pollCount <= 5) {
+        check()
+        return
+      }
+      if (pollCount % 30 === 0) check()
+    }, 2000)
     // 形态未定时加快复查。视图刚建立时可能错过形态事件，
     // 这里用轮询兜住，等到宿主给出确切的形态再渲染布局。
+    let pendingPolls = 0
     const pendingTimer = window.setInterval(() => {
-      if (!readyRef.current) check()
-    }, 120)
+      if (readyRef.current) return
+      pendingPolls += 1
+      if (pendingPolls > 6) return
+      check()
+    }, 400)
 
     return () => {
       unsubscribe()

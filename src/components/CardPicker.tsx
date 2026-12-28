@@ -5,6 +5,7 @@ import { filterCards } from '../lib/cardSearch'
 import { cardSummary } from '../lib/cardSummary'
 import type { MnCard } from '../types'
 import { CardHeading } from './CardHeading'
+import { CardVirtualList } from './CardVirtualList'
 import { EmptyState } from './EmptyState'
 
 interface CardPickerProps {
@@ -15,6 +16,8 @@ interface CardPickerProps {
   onClose: () => void
   onInsert: (card: MnCard) => void
   selectedCardIds: string[]
+  /** 卡片行进入视口时按需补齐详情。 */
+  onEnsureCards?: (ids: string[]) => void
 }
 
 export function CardPicker({
@@ -25,6 +28,7 @@ export function CardPicker({
   onClose,
   onInsert,
   selectedCardIds,
+  onEnsureCards,
 }: CardPickerProps) {
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
@@ -111,25 +115,30 @@ export function CardPicker({
           </button>
         </div>
 
-        <div className="picker-list" role="listbox">
-          {loading && filtered.length === 0 && (
-            <EmptyState className="picker-empty" kind="loading">
-              正在读取卡片…
-            </EmptyState>
-          )}
-          {!loading && filtered.length === 0 && (
-            <EmptyState className="picker-empty" kind="failed">
-              没有找到匹配的卡片
-            </EmptyState>
-          )}
-          {filtered.map((card, index) => {
+        <CardVirtualList
+          className="picker-list"
+          cards={filtered}
+          activeIndex={active}
+          estimateSize={72}
+          onVisible={onEnsureCards}
+          empty={
+            loading ? (
+              <EmptyState className="picker-empty" kind="loading">
+                正在读取卡片…
+              </EmptyState>
+            ) : (
+              <EmptyState className="picker-empty" kind="failed">
+                没有找到匹配的卡片
+              </EmptyState>
+            )
+          }
+          renderRow={(card, index) => {
             const inserted = insertedCounts.get(card.id) ?? 0
             const summary = cardSummary(card)
             const isCurrent = selectedCardIds.includes(card.id)
             return (
               <button
                 type="button"
-                key={card.id}
                 role="option"
                 aria-selected={index === active}
                 className={`picker-row${index === active ? ' is-active' : ''}`}
@@ -162,8 +171,8 @@ export function CardPicker({
                 </span>
               </button>
             )
-          })}
-        </div>
+          }}
+        />
 
         <div className="picker-foot">
           <span>
@@ -171,7 +180,9 @@ export function CardPicker({
             <kbd>↓</kbd> 选择
           </span>
           <span>
-            <kbd><CornerDownLeft size={11} /></kbd> 插入
+            <kbd>
+              <CornerDownLeft size={11} />
+            </kbd> 插入
           </span>
           <span>
             <kbd>Esc</kbd> 关闭

@@ -1,8 +1,10 @@
 import type { Editor } from '@tiptap/core'
 import { useEditorState } from '@tiptap/react'
 import { BubbleMenu } from '@tiptap/react/menus'
+import { useEffect, useState } from 'react'
 import {
   Bold,
+  Check,
   Code2,
   Highlighter,
   Italic,
@@ -16,6 +18,18 @@ interface BubbleToolbarProps {
 }
 
 export function BubbleToolbar({ editor }: BubbleToolbarProps) {
+  /** 链接输入框是否展开。嵌入形态没有系统输入弹窗，链接地址只能用页面内的输入框。 */
+  const [linkOpen, setLinkOpen] = useState(false)
+  const [draft, setDraft] = useState('')
+
+  // 选中范围一变就收起链接输入框，避免它留在旧的选文上。
+  useEffect(() => {
+    const close = () => setLinkOpen(false)
+    editor.on('selectionUpdate', close)
+    return () => {
+      editor.off('selectionUpdate', close)
+    }
+  }, [editor])
   const state = useEditorState({
     editor,
     selector: ({ editor: current }) => ({
@@ -31,9 +45,15 @@ export function BubbleToolbar({ editor }: BubbleToolbarProps) {
 
   const setLink = () => {
     const previous = editor.getAttributes('link').href as string | undefined
-    const url = window.prompt('链接地址', previous ?? 'https://')
-    if (url === null) return
-    if (url === '') {
+    setDraft(previous ?? 'https://')
+    setLinkOpen(true)
+  }
+
+  /** 应用输入的链接。地址为空时移除链接。 */
+  const applyLink = () => {
+    const url = draft.trim()
+    setLinkOpen(false)
+    if (!url) {
       editor.chain().focus().extendMarkRange('link').unsetLink().run()
       return
     }
@@ -106,6 +126,32 @@ export function BubbleToolbar({ editor }: BubbleToolbarProps) {
         >
           <Link2 size={15} strokeWidth={2} />
         </button>
+        {linkOpen && (
+          <span className="bubble-link">
+            <input
+              type="url"
+              value={draft}
+              autoFocus
+              placeholder="粘贴链接地址"
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  applyLink()
+                }
+                if (event.key === 'Escape') setLinkOpen(false)
+              }}
+            />
+            <button
+              type="button"
+              className="bubble-link-apply"
+              onClick={applyLink}
+              title="应用链接"
+            >
+              <Check size={15} strokeWidth={2.2} />
+            </button>
+          </span>
+        )}
       </div>
     </BubbleMenu>
   )

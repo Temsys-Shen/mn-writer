@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { currentSurfaceMode } from '../mn/embed'
 import {
   applyPanelSize,
   clampPanelSize,
@@ -15,6 +16,8 @@ import {
 export function usePanelSizeRestore(): void {
   useEffect(() => {
     const restore = () => {
+      // 嵌入形态下面板的尺寸由原生层按脑图区给出，页面不再恢复。
+      if (currentSurfaceMode() === 'embedded') return
       void refreshPanelSafeSize().then(() => {
         const stored = readStoredPanelSize()
         if (stored) applyPanelSize(stored)
@@ -25,6 +28,7 @@ export function usePanelSizeRestore(): void {
 
     let resizeTimer = 0
     const handleResize = () => {
+      if (currentSurfaceMode() === 'embedded') return
       window.clearTimeout(resizeTimer)
       resizeTimer = window.setTimeout(() => {
         void refreshPanelSafeSize().then(() => {

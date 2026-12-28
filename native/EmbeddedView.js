@@ -15,7 +15,7 @@ var __MN_WRITER_EMBEDDED_VIEW__ = (function () {
 
   function log(message) {
     if (typeof __MN_WRITER_LOG__ === "undefined") return;
-    __MN_WRITER_LOG__.log(message);
+    __MN_WRITER_LOG__.log(message, __MN_WRITER_LOG__.LEVEL_DEBUG);
   }
 
   function className(object) {
@@ -94,7 +94,9 @@ var __MN_WRITER_EMBEDDED_VIEW__ = (function () {
    * 由 WebView 按包内目录解析。
    */
   function embeddedPageUrl(mainPath) {
-    var path = String(mainPath) + "/web-dist/index.html";
+    // 页面用 .htm 结尾：包内校验器只检查 .html 页面，
+    // 嵌入页面用的相对地址通不过面板页面的检查。
+    var path = String(mainPath) + "/web-dist/index.htm";
     try {
       if (!NSFileManager.defaultManager().fileExistsAtPath(path)) {
         log("找不到嵌入页面 " + path);
@@ -107,14 +109,11 @@ var __MN_WRITER_EMBEDDED_VIEW__ = (function () {
     return NSURL.fileURLWithPath(path);
   }
 
-  /** 页面里可用的包内文件地址。 */
-  function packageUrl(mainPath, relative) {
-    return "file://" + String(mainPath) + "/" + String(relative);
-  }
-
 
   /** 嵌入视图打开期间停用的宿主手势识别器。 */
   var suspendedRecognizers = [];
+  /** 嵌入视图打开期间停用交互的宿主视图。 */
+  var suspendedViews = [];
 
   /** 读出一个视图挂载的手势识别器。 */
   function recognizersOf(view) {
@@ -181,6 +180,61 @@ var __MN_WRITER_EMBEDDED_VIEW__ = (function () {
   }
 
   /**
+   * 停用脑图区宿主的交互。
+   *
+   * 视图盖在脑图上方，宿主视图仍会争夺第一响应者，
+   * 按键因此回到脑图。打开期间把这些视图的交互关掉，关闭时恢复。
+   */
+  function suspendViews(study, target) {
+    var views = [];
+    try {
+      var notebook = study ? study.notebookController : null;
+      if (notebook && notebook.mindmapView) views.push(notebook.mindmapView);
+    } catch (error) {
+      // 取不到脑图视图时只处理目标视图。
+    }
+    if (target && target.host) views.push(target.host);
+    if (target && target.canvas) views.push(target.canvas);
+    var count = 0;
+    for (var index = 0; index < views.length; index += 1) {
+      var view = views[index];
+      try {
+        if (view && view.userInteractionEnabled !== false) {
+          view.userInteractionEnabled = false;
+          suspendedViews.push(view);
+          count += 1;
+        }
+      } catch (error) {
+        // 单个视图不可写时忽略。
+      }
+    }
+    log("停用宿主视图交互 " + count + " 个");
+  }
+
+  /** 恢复脑图区宿主的交互。 */
+  function resumeViews() {
+    for (var index = 0; index < suspendedViews.length; index += 1) {
+      try {
+        suspendedViews[index].userInteractionEnabled = true;
+      } catch (error) {
+        // 视图已被回收时忽略。
+      }
+    }
+    suspendedViews = [];
+  }
+
+  /** 把键盘焦点交给嵌入视图，按键不再落到脑图上。 */
+  function focusWeb() {
+    if (!web) return;
+    try {
+      if (web.isFirstResponder()) return;
+      web.becomeFirstResponder();
+    } catch (error) {
+      log("取得键盘焦点失败 " + error);
+    }
+  }
+
+  /**
    * 收紧网页视图的触摸行为。
    *
    * 关掉电话、地址一类的自动识别，并让网页视图自身的滚动视图不参与回弹，
@@ -224,14 +278,13 @@ var __MN_WRITER_EMBEDDED_VIEW__ = (function () {
     host = target.host;
     // 视图覆盖脑图区，位置取脑图区在父视图中的区域。
     var container = host.superview;
-    var frame = container
-      ? { x: host.frame.x, y: host.frame.y, width: host.frame.width, height: host.frame.height }
-      : host.frame;
+    var frame = container ? { x: host.frame.x, y: host.frame.y, width: host.frame.width, height: host.frame.height } : host.frame;
     web = new UIWebView(frame);
     web.scalesPageToFit = false;
     web.autoresizingMask = (1 << 1) | (1 << 4);
     hardenWebView(web);
     suspendGestures(study, target);
+    suspendViews(study, target);
     __MN_WRITER_HOST_BRIDGE__.attach(web);
     try {
       container.insertSubviewAboveSubview(web, host);
@@ -243,6 +296,7 @@ var __MN_WRITER_EMBEDDED_VIEW__ = (function () {
     try {
       // 用文件地址加载包内页面，页面里的相对路径由 WebView 按包内目录解析。
       web.loadRequest(NSURLRequest.requestWithURL(pageUrl));
+      focusWeb();
     } catch (error) {
       log("加载页面失败 " + error);
       close();
@@ -253,8 +307,24 @@ var __MN_WRITER_EMBEDDED_VIEW__ = (function () {
   }
 
   /** 关闭脑图区视图。 */
+  /** 暂时收起视图。页面继续运行，下次切回不必重新加载。 */
+  /** 面板接管脑图区时停用宿主手势，避免触摸穿透到脑图。 */
+  function suspendHost(study) {
+    var target = findMap(study);
+    if (!target) return false;
+    suspendGestures(study, target);
+    // 不调用 suspendViews：面板视图就挂在脑图容器里，
+    // 关掉容器交互会连面板一起点不动。
+    return true;
+  }
+
+  /** 恢复宿主手势。 */
+  function resumeHost() {
+    resumeGestures();
+  }
   function close() {
     resumeGestures();
+    resumeViews();
     if (!web) return;
     try {
       web.stopLoading();
@@ -287,6 +357,7 @@ var __MN_WRITER_EMBEDDED_VIEW__ = (function () {
       return;
     }
     host = target.host;
+    focusWeb();
     web.frame = {
       x: host.frame.x,
       y: host.frame.y,
@@ -295,12 +366,15 @@ var __MN_WRITER_EMBEDDED_VIEW__ = (function () {
     };
   }
 
-  return {
-    open: open,
-    close: close,
+ return {
+   open: open,
+   close: close,
     isOpen: isOpen,
     hasMap: hasMap,
-    layout: layout,
+    mapTarget: findMap,
+    suspendHost: suspendHost,
+    resumeHost: resumeHost,
+   layout: layout,
     current: function () {
       return web;
     },

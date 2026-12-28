@@ -4,10 +4,38 @@ import { hasNativeBridge } from './host'
 
 const BRIDGE_BASE = '/bridge/v1'
 const MEDIA_TIMEOUT = 15_000
+/** 媒体地址缓存的条目上限。超出后淘汰最久未用的一项，并释放它占用的内存。 */
+const URL_CACHE_LIMIT = 300
+/** 读取失败记录的上限。超出后丢弃最早的一条，允许那张图片重试。 */
+const FAILED_LIMIT = 300
 
 /** 已经取回的媒体地址，按卡片与内容标识缓存，避免重复下载。 */
 const urlCache = new Map<string, string>()
 const failedKeys = new Set<string>()
+
+/** 记入一项地址。超出上限时淘汰最久未用的一项。 */
+function rememberUrl(key: string, url: string): void {
+  urlCache.delete(key)
+  urlCache.set(key, url)
+  while (urlCache.size > URL_CACHE_LIMIT) {
+    const oldest = urlCache.keys().next().value
+    if (oldest === undefined) break
+    const value = urlCache.get(oldest)
+    urlCache.delete(oldest)
+    if (value?.startsWith('blob:')) URL.revokeObjectURL(value)
+  }
+}
+
+/** 记入一项失败。超出上限时丢弃最早的一条。 */
+function rememberFailure(key: string): void {
+  failedKeys.delete(key)
+  failedKeys.add(key)
+  while (failedKeys.size > FAILED_LIMIT) {
+    const oldest = failedKeys.keys().next().value
+    if (oldest === undefined) break
+    failedKeys.delete(oldest)
+  }
+}
 
 export function mediaKey(noteId: string, media: MnMedia): string {
   if (media.contentId) return `${noteId}:${media.contentId}`
@@ -60,7 +88,11 @@ export async function resolveMediaUrl(noteId: string, media: MnMedia): Promise<s
   const key = mediaKey(noteId, media)
   if (!key) return null
   const cached = urlCache.get(key)
-  if (cached) return cached
+  if (cached) {
+    // 命中即刷新次序，保证常用的图片不被淘汰。
+    rememberUrl(key, cached)
+    return cached
+  }
   if (failedKeys.has(key)) return null
 
   // 嵌入脑图区的视图访问不到网页桥，内容接口必然不可达，
@@ -71,10 +103,10 @@ export async function resolveMediaUrl(noteId: string, media: MnMedia): Promise<s
       (await fetchHashUrl({ ...media, hash: media.hash ?? media.contentId }))
     : await fetchHashUrl({ ...media, hash: media.hash ?? media.contentId })
   if (!url) {
-    failedKeys.add(key)
+    rememberFailure(key)
     return null
   }
-  urlCache.set(key, url)
+  rememberUrl(key, url)
   return url
 }
 

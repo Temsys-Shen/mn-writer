@@ -7,7 +7,7 @@ var __MN_WRITER_SELECTION__ = (function () {
   /** 写一行运行日志。日志模块没有载入时静默跳过。 */
   function log(message) {
     if (typeof __MN_WRITER_LOG__ === "undefined") return;
-    __MN_WRITER_LOG__.log(message);
+    __MN_WRITER_LOG__.log(message, __MN_WRITER_LOG__.LEVEL_DEBUG);
   }
 
   /**

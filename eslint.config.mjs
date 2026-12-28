@@ -43,6 +43,7 @@ const NATIVE_GLOBALS = [
   "__MN_WRITER_SELECTION__",
   "__MN_WRITER_CARD__",
   "__MN_WRITER_STORAGE__",
+  "__MN_WRITER_EXPORT__",
   "__MN_WRITER_MEDIA__",
   "__MN_WRITER_PANEL__",
   "__MN_WRITER_LAYOUT__",
@@ -52,6 +53,7 @@ const NATIVE_GLOBALS = [
   "__MN_WRITER_HOST_BRIDGE__",
   "__MN_WRITER_HOST_SHIM__",
   "__MN_WRITER_EMBEDDED_VIEW__",
+  "__MN_WRITER_OCCUPANCY__",
   "createPanelAddon",
   "console",
 ];

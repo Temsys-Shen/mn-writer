@@ -1,4 +1,5 @@
 import { hostShimPresent, inFloatingPanel } from './hostShim'
+import { serveProxyRequests } from './hostProxy'
 
 /**
  * 页面与 MarginNote 之间的统一入口。
@@ -17,10 +18,15 @@ const REQUEST_TIMEOUT = 15_000
 const READY_TIMEOUT = 8_000
 /** 重发请求的间隔。原生层按请求编号去重，重发不会重复执行。 */
 const RESEND_INTERVAL = 1_200
+/** 轮询本地属性的间隔。这个检查不产生任何跨进程调用。 */
+const SHIM_POLL = 120
+/** 兜底报到的时刻。报到要跳协议，因此只做一次。 */
+const REPORT_DELAY = 800
+
+import { DIRECT_COMMANDS } from './directCommands'
 
 /** 宿主垫子是否就绪。 */
 let hostReady = false
-let hostWaiters: Array<(ready: boolean) => void> = []
 
 /** 请求与响应的配对表，键是请求编号。 */
 const pending = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void }>()
@@ -30,16 +36,14 @@ const listeners = new Map<string, Set<(data: unknown) => void>>()
 
 function notifyReady(): void {
   hostReady = true
-  const waiters = hostWaiters
-  hostWaiters = []
-  for (const waiter of waiters) waiter(true)
 }
 
 /**
  * 等待宿主垫子就绪。
  *
  * 浮动窗口有 window.mn，立即可用。
- * 嵌入视图先向原生层报到，原生层注入垫子，这里等垫子出现。
+ * 嵌入视图的垫子由原生层在页面加载完成时注入，
+ * 这里只查本地属性，不发起协议跳转。
  */
 export function waitForHost(timeout = READY_TIMEOUT): Promise<boolean> {
   if (hostReady) return Promise.resolve(true)
@@ -49,29 +53,39 @@ export function waitForHost(timeout = READY_TIMEOUT): Promise<boolean> {
     notifyReady()
     return Promise.resolve(true)
   }
-  reportReady()
+  // 多个调用方共用同一份等待，避免各自轮询。
+  if (!readyPromise) readyPromise = awaitShim(timeout)
+  return readyPromise
+}
+
+/** 就绪等待只有一份。 */
+let readyPromise: Promise<boolean> | null = null
+
+/** 轮询本地属性等垫子出现。 */
+function awaitShim(timeout: number): Promise<boolean> {
   return new Promise((resolve) => {
-    const deadline = Date.now() + timeout
-    const settle = (ready: boolean) => {
-      window.clearInterval(timer)
-      resolve(ready)
-    }
+    const started = Date.now()
+    const deadline = started + timeout
+    let reported = false
     const timer = window.setInterval(() => {
       if (hostShimPresent()) {
+        window.clearInterval(timer)
+        notifyReady()
         // 垫子到位后，把先前没能绑上的事件补上。
         for (const event of listeners.keys()) bindNativeEvent(event)
-        notifyReady()
-        settle(true)
+        resolve(true)
         return
+      }
+      if (!reported && Date.now() - started >= REPORT_DELAY) {
+        reported = true
+        // 原生层没有在加载完成时注入，兜底报到一次。
+        reportReady()
       }
       if (Date.now() >= deadline) {
-        settle(false)
-        return
+        window.clearInterval(timer)
+        resolve(false)
       }
-      // 原生层可能还没准备好，反复报到直到垫子出现。
-      reportReady()
-    }, 60)
-    hostWaiters.push(settle)
+    }, SHIM_POLL)
   })
 }
 
@@ -122,12 +136,14 @@ function callThroughHost<T>(name: string, payload?: unknown): Promise<T> {
   const body = encodeURIComponent(
     JSON.stringify({ kind: 'call', id, name, payload: payload ?? null }),
   )
+  // 原生层能就地处理的命令，页面不必跳一次协议。
+  // 跳转会中断页面当前的脚本执行，
+  // 批量读卡这类连续调用因此会一次一次地卡住界面。
+  const direct = DIRECT_COMMANDS.has(name)
   return new Promise<T>((resolve, reject) => {
+    let settled = false
     const timer = window.setInterval(() => {
-      if (!pending.has(id)) {
-        window.clearInterval(timer)
-        return
-      }
+      if (settled || direct) return
       // 消息没有收到回应时重发，编号不变，原生层按编号去重，
       // 摘录创建这类会消耗选区的操作只会执行一次。
       try {
@@ -136,22 +152,39 @@ function callThroughHost<T>(name: string, payload?: unknown): Promise<T> {
         // 发送失败时等下一次重试。
       }
     }, RESEND_INTERVAL)
+    // 宿主始终不回应时必须收场：条目留在配对表里会一直占内存，
+    // 重发定时器也会无休止地跑下去。
+    const deadline = window.setTimeout(
+      () => settle(() => reject(new Error(`原生调用 ${name} 超时`))),
+      REQUEST_TIMEOUT,
+    )
+    function settle(action: () => void) {
+      if (settled) return
+      settled = true
+      window.clearInterval(timer)
+      window.clearTimeout(deadline)
+      pending.delete(id)
+      action()
+    }
     pending.set(id, {
-      resolve: (value) => {
-        window.clearInterval(timer)
-        resolve(value as T)
-      },
-      reject: (error) => {
-        window.clearInterval(timer)
-        reject(error)
-      },
+      resolve: (value) => settle(() => resolve(value as T)),
+      reject: (error) => settle(() => reject(error)),
     })
+    if (direct) {
+      // 就地处理的命令走一次跳转，
+      // 结果由原生层直接回调页面，不经过浮动面板代理。
+      // 这类命令大多只读本地数据，一次跳转的开销可以接受。
+      try {
+        window.location.href = `mnwriter://m?${body}`
+      } catch (error) {
+        settle(() => reject(error instanceof Error ? error : new Error(String(error))))
+      }
+      return
+    }
     try {
       window.location.href = `mnwriter://m?${body}`
     } catch (error) {
-      pending.delete(id)
-      window.clearInterval(timer)
-      reject(error instanceof Error ? error : new Error(String(error)))
+      settle(() => reject(error instanceof Error ? error : new Error(String(error))))
     }
   })
 }
@@ -252,50 +285,6 @@ function handleReply(message: unknown): void {
 }
 
 /**
- * 浮动窗口代为调用网页桥。
- *
- * 嵌入脑图区的视图访问不到网页桥，
- * 原生层把请求转给隐藏状态的浮动窗口，由这里的页面完成调用并把结果送回。
- */
-let proxyRequestsBound = false
-
-function serveProxyRequests(): void {
-  if (typeof window === 'undefined') return
-  if (typeof window.mn?.on !== 'function') return
-  if (proxyRequestsBound) return
-  proxyRequestsBound = true
-  window.mn.on('host', (data: unknown) => {
-    const payload = data as { action?: string; request?: { id?: string; name?: string; payload?: unknown } }
-    if (payload?.action !== 'request') return
-    const request = payload.request
-    if (!request?.id || !request.name) return
-    const reply = { id: request.id }
-    const body = request.payload as {
-      path?: string
-      options?: { method?: 'GET' | 'POST'; body?: unknown }
-    }
-    const send = (ok: boolean, result?: unknown, error?: string) => {
-      void window.mn.call('host:reply', { reply: { ...reply, ok, result, error } })
-    }
-    if (request.name === 'host:api') {
-      void window.mn
-        .api(body?.path ?? '/capabilities', body?.options as RequestInit | undefined)
-        .then((result) => send(true, result))
-        .catch((error: unknown) => {
-          send(false, undefined, error instanceof Error ? error.message : String(error))
-        })
-      return
-    }
-    void window.mn
-      .call(request.name, request.payload)
-      .then((result) => send(true, result))
-      .catch((error: unknown) => {
-        send(false, undefined, error instanceof Error ? error.message : String(error))
-      })
-  })
-}
-
-/**
  * 等待代理请求的结果。
  *
  * 原生层转交浮动面板后先返回受理标记，结果稍后由回复事件送达。
@@ -345,10 +334,14 @@ const boundEvents = new Set<string>()
 function bindNativeEvent(event: string): void {
   if (boundEvents.has(event)) return
   if (hasNativeBridge() && typeof window.mn.on === 'function') {
-    boundEvents.add(event)
-    window.mn.on(event, (data: unknown) => {
-      for (const listener of listeners.get(event) ?? []) listener(data)
-    })
+    try {
+      window.mn.on(event, (data: unknown) => {
+        for (const listener of listeners.get(event) ?? []) listener(data)
+      })
+      boundEvents.add(event)
+    } catch {
+      // 宿主只受理清单里声明过的事件，其余事件按没有推送处理。
+    }
     return
   }
   const shim = typeof window === 'undefined' ? undefined : window.mnwriter
@@ -357,7 +350,16 @@ function bindNativeEvent(event: string): void {
     shim.on(event, (data: unknown) => {
       for (const listener of listeners.get(event) ?? []) listener(data)
     })
+    return
   }
+  // 垫子还没注入时事件订阅会落空。
+  // 垫子到位后补绑一次，
+  // 原生层推来的卡片因此不会漏掉。
+  void waitForHost().then((ready) => {
+    if (!ready) return
+    if (boundEvents.has(event)) return
+    bindNativeEvent(event)
+  })
 }
 
 /** 订阅垫子的回复通道，只订阅一次。 */

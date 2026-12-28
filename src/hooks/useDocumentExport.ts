@@ -2,8 +2,10 @@ import type { Editor, JSONContent } from '@tiptap/core'
 import { useCallback } from 'react'
 import { documentTitleFromFile, parseDocumentFile } from '../lib/documentFile'
 import { docToMarkdown } from '../lib/markdown'
+import { JSON_UTI, MARKDOWN_UTI, saveExportFile } from '../mn/exports'
+import { nativeBridgeAvailable } from '../mn/native'
 
-/** 把内容写入文件并触发下载。 */
+/** 把内容写入文件并触发下载。浏览器演示模式没有原生层时用它。 */
 function downloadFile(filename: string, content: string, type: string): void {
   const blob = new Blob([content], { type })
   const url = URL.createObjectURL(blob)
@@ -32,6 +34,8 @@ interface ExportOptions {
  * 文稿的导出与恢复。
  *
  * Markdown 用于继续排版，JSON 备份保留完整结构与卡片快照。
+ * 有原生桥时文件由原生层写盘并交给系统保存面板，
+ * 没有原生桥时退回浏览器的下载。
  */
 export function useDocumentExport({
   editor,
@@ -50,21 +54,42 @@ export function useDocumentExport({
     }
   }, [editor, onToast])
 
+  const exportFile = useCallback(
+    async (filename: string, content: string, uti: string, type: string) => {
+      if (!nativeBridgeAvailable()) {
+        downloadFile(filename, content, type)
+        onToast(`${filename} 已下载`)
+        return
+      }
+      const result = await saveExportFile(filename, content, uti)
+      if (!result.ok) {
+        onToast('导出失败，请稍后重试')
+        return
+      }
+      onToast(result.shared ? `已导出 ${filename}` : `已保存到 ${result.path ?? filename}`)
+    },
+    [onToast],
+  )
+
   const downloadMarkdown = useCallback(() => {
     if (!editor) return
-    downloadFile(`${safeFilename(title)}.md`, docToMarkdown(editor.getJSON()), 'text/markdown')
-    onToast('Markdown 已下载')
-  }, [editor, onToast, title])
+    void exportFile(
+      `${safeFilename(title)}.md`,
+      docToMarkdown(editor.getJSON()),
+      MARKDOWN_UTI,
+      'text/markdown',
+    )
+  }, [editor, exportFile, title])
 
   const downloadJson = useCallback(() => {
     if (!editor) return
-    downloadFile(
+    void exportFile(
       `${safeFilename(title)}.json`,
       JSON.stringify(editor.getJSON(), null, 2),
+      JSON_UTI,
       'application/json',
     )
-    onToast('JSON 备份已下载')
-  }, [editor, onToast, title])
+  }, [editor, exportFile, title])
 
   const importJson = useCallback(
     async (file: File) => {

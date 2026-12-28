@@ -155,9 +155,49 @@ export function parseCitation(text: string): CitationMention | null {
  *
  * 引用键按完整匹配查找，作者年份按引用键与文献标题查找。
  */
-export function matchCitationCards(cards: MnCard[], mention: CitationMention): MnCard[] {
+/**
+ * 按引用键与作者年份分好的卡片索引。
+ *
+ * 逐条引用遍历全部卡片，正文引用一多就是平方级的开销。
+ * 索引建好以后，每条引用只查一次哈希表。
+ */
+export interface CitationCardIndex {
+  /** 全部带引用键的卡片，按小写键分组。 */
+  keyed: Map<string, MnCard[]>
+  /** 有文献名的卡片，按年份分组。 */
+  byYear: Map<string, MnCard[]>
+}
+
+/** 为一批卡片建立引用索引。 */
+export function buildCitationCardIndex(cards: MnCard[]): CitationCardIndex {
+  const keyed = new Map<string, MnCard[]>()
+  const byYear = new Map<string, MnCard[]>()
+  for (const card of cards) {
+    const key = (card.citationKey ?? '').toLowerCase()
+    if (key) {
+      const list = keyed.get(key)
+      if (list) list.push(card)
+      else keyed.set(key, [card])
+    }
+    const title = card.documentTitle ?? ''
+    const year = /(\d{4})/.exec(title)?.[1]
+    if (year) {
+      const list = byYear.get(year)
+      if (list) list.push(card)
+      else byYear.set(year, [card])
+    }
+  }
+  return { keyed, byYear }
+}
+
+export function matchCitationCards(
+  cards: MnCard[],
+  mention: CitationMention,
+  index?: CitationCardIndex,
+): MnCard[] {
   if (mention.key) {
     const needle = mention.key.toLowerCase()
+    if (index) return index.keyed.get(needle) ?? []
     return cards.filter((card) => (card.citationKey ?? '').toLowerCase() === needle)
   }
   if (!mention.author || !mention.year) return []
@@ -165,7 +205,9 @@ export function matchCitationCards(cards: MnCard[], mention: CitationMention): M
   if (!needle) return []
   const author = mention.author.trim()
   const year = mention.year
-  return cards.filter((card) => {
+  // 有索引时只查该年份下的卡片。
+  const candidates = index ? (index.byYear.get(year) ?? []) : cards
+  return candidates.filter((card) => {
     const key = (card.citationKey ?? '').toLowerCase()
     if (key && key.includes(needle) && key.includes(year)) return true
     const title = card.documentTitle ?? ''

@@ -21,6 +21,10 @@ var __MN_WRITER_HOST_BRIDGE__ = (function () {
   /** 当前嵌入视图与就绪状态。 */
   var currentWeb = null;
   var loaded = false;
+  /** 本次加载是否已经注入过垫子。注入一次就够。 */
+  var shimInstalled = false;
+  /** 已经记下的页面调用条数。 */
+  var callCount = 0;
   /**
    * 已经处理过的请求编号。
    *
@@ -46,7 +50,7 @@ var __MN_WRITER_HOST_BRIDGE__ = (function () {
 
   function log(message) {
     if (typeof __MN_WRITER_LOG__ === "undefined") return;
-    __MN_WRITER_LOG__.log(message);
+    __MN_WRITER_LOG__.log(message, __MN_WRITER_LOG__.LEVEL_DEBUG);
   }
 
   /** 读取对象的属性，属性被桥接成方法时调用该方法。 */
@@ -57,6 +61,21 @@ var __MN_WRITER_HOST_BRIDGE__ = (function () {
       return typeof value === "function" ? value.call(object) : value;
     } catch (error) {
       return undefined;
+    }
+  }
+
+  /**
+   * 把一次调用推到下一轮事件循环。
+   *
+   * 页面消息是在导航回调里收到的，
+   * 回调返回之前不能求值网页脚本。
+   */
+  function schedule(fn) {
+    try {
+      // 间隔给一个正数，零间隔的定时器在宿主环境里不可靠。
+      NSTimer.scheduledTimerWithTimeInterval(0.01, false, fn);
+    } catch (error) {
+      fn();
     }
   }
 
@@ -117,6 +136,14 @@ var __MN_WRITER_HOST_BRIDGE__ = (function () {
       return;
     }
     if (kind === "call") {
+      // 前若干条调用记下来，便于确认页面发起了什么、发到什么程度。
+      if (callCount < 40) {
+        callCount += 1;
+        __MN_WRITER_LOG__.log(
+          "页面调用 " + callCount + " " + message.name,
+          __MN_WRITER_LOG__.LEVEL_INFO,
+        );
+      }
       var id = message.id;
       if (handled[id]) {
         // 结果已经送回过，按原样再送一次，不重复执行。
@@ -154,23 +181,35 @@ var __MN_WRITER_HOST_BRIDGE__ = (function () {
         var url = member(member(request, "URL"), "absoluteString");
         var message = parse(url);
         if (!message) return true;
-        receive(message);
+        // 消息排到下一轮事件里处理。
+        // 网页线程此刻正等着这个回调的布尔返回值，
+        // 在回调里求值网页脚本会让主线程一直等下去。
+        schedule(function () {
+          receive(message);
+        });
         return false;
       },
 
       webViewDidFinishLoad: function () {
         log("嵌入视图页面加载完成");
+        loaded = true;
+        // 页面脚本已经执行完，从这里注入垫子最稳。
+        schedule(function () {
+          installShim();
+        });
         // 页面加载完成后，回报页面看到的环境。
         var probe = currentWeb;
         if (!probe) return;
-        try {
-          probe.evaluateJavaScript(
-            "window.mnwriter && window.mnwriter.recv({event:'host-probe',data:{hasMn:typeof window.mn!=='undefined',href:String(location.href).slice(0,120)}})",
-            null,
-          );
-        } catch (error) {
-          log("探测页面环境失败 " + error);
-        }
+        schedule(function () {
+          try {
+            probe.evaluateJavaScript(
+              "window.mnwriter && window.mnwriter.recv({event:'host-probe',data:{hasMn:typeof window.mn!=='undefined',href:String(location.href).slice(0,120)}})",
+              null,
+            );
+          } catch (error) {
+            log("探测页面环境失败 " + error);
+          }
+        });
       },
       webViewDidFailLoadWithError: function (webView, error) {
         log("嵌入视图加载失败 " + member(error, "localizedDescription"));
@@ -183,6 +222,8 @@ var __MN_WRITER_HOST_BRIDGE__ = (function () {
   function attach(web) {
     currentWeb = web;
     loaded = false;
+    shimInstalled = false;
+    callCount = 0;
     if (!web) return;
     if (!bridgeInstance) bridgeInstance = classOf().new();
     web.delegate = bridgeInstance;
@@ -193,6 +234,7 @@ var __MN_WRITER_HOST_BRIDGE__ = (function () {
   function detach() {
     currentWeb = null;
     loaded = false;
+    shimInstalled = false;
     bridgeInstance = null;
   }
 
@@ -214,14 +256,17 @@ var __MN_WRITER_HOST_BRIDGE__ = (function () {
   function installShim() {
     var web = currentWeb;
     if (!web) return false;
+    if (shimInstalled) return true;
+    shimInstalled = true;
     try {
       web.evaluateJavaScript(__MN_WRITER_HOST_SHIM__, null);
-      log("垫子已注入");
+      __MN_WRITER_LOG__.log("垫子已注入", __MN_WRITER_LOG__.LEVEL_INFO);
       // 通知页面通道已通，页面停止重发报到消息。
       post("host-ready", null);
       return true;
     } catch (error) {
-      log("注入垫子失败 " + error);
+      shimInstalled = false;
+      __MN_WRITER_LOG__.log("注入垫子失败 " + error, __MN_WRITER_LOG__.LEVEL_ERROR);
       return false;
     }
   }

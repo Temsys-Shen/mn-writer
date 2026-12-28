@@ -1,19 +1,15 @@
-import type { CardKind, MnCard } from '../types'
-import { callBridge, readCapabilities, type Capabilities } from './client'
-import { cardTexts, readComments, readExcerpt, readRichHtml } from './cardText'
-import { collectMedia, type MediaPart } from './cardMedia'
+/**
+ * 卡片读取。
+ *
+ * 学习集先读脑图骨架，详情按需或按批补齐；
+ * 正文里的卡片走批量接口，摘录刚创建时走原生直读。
+ */
+
+import type { MnCard } from '../types'
+import { callBridge, readCapabilities } from './client'
+import { toCard, type BatchResult, type MindNode, type NoteItem } from './cardShape'
 import { callNative, nativeBridgeAvailable } from './native'
 import { loadCitekeyIndex } from './zoteroIndex'
-import { readZoteroMeta } from './zoteroMeta'
-
-export interface MindNode {
-  noteid: string
-  title?: string
-  preview?: string
-  depth?: number
-  docPage?: number
-  docBookmd5?: string
-}
 
 interface TreePage {
   nodes?: MindNode[]
@@ -27,39 +23,17 @@ interface DocumentItem {
   title?: string
 }
 
-export interface DocumentList {
+interface DocumentList {
   items?: DocumentItem[]
-}
-
-interface TextItem {
-  index: number
-  text?: string
-  excerpt?: boolean
-  kind?: string
-}
-
-export interface NoteItem {
-  noteid?: string
-  found?: boolean
-  title?: string
-  preview?: string
-  texts?: TextItem[]
-  parts?: MediaPart[]
-  comments?: Array<{ text?: string; type?: string }>
-  hashtags?: string[]
-  metadata?: { colorIndex?: number }
-  sourceAnchor?: { page?: number | null; bookmd5?: string; hasExcerpt?: boolean }
-  addonValues?: Record<string, unknown>
-  hasInk?: boolean
-}
-
-export interface BatchResult {
-  items?: NoteItem[]
 }
 
 const TREE_PAGE_LIMIT = 500
 const TREE_MAX_PAGES = 40
 const NOTE_BATCH_LIMIT = 200
+/** 一次原生直读里最多读多少张卡。读得越多，单次调用越省。 */
+const NATIVE_BATCH_LIMIT = 40
+/** 视口读取时每批的卡片数。批量太大会在原生侧形成一次长阻塞。 */
+const VISIBLE_BATCH_LIMIT = 8
 
 function chunk<T>(items: T[], size: number): T[][] {
   const result: T[][] = []
@@ -69,6 +43,7 @@ function chunk<T>(items: T[], size: number): T[][] {
   return result
 }
 
+/** 读整棵脑图。翻页直到取完或撞上硬顶。 */
 export async function loadTree(topicId: string): Promise<{ nodes: MindNode[]; truncated: boolean }> {
   const nodes: MindNode[] = []
   const seen = new Set<string>()
@@ -95,34 +70,17 @@ export async function loadTree(topicId: string): Promise<{ nodes: MindNode[]; tr
   return { nodes, truncated }
 }
 
-/** 用原生直读补齐已经拿到节点身份的卡片详情，并按批次回调。 */
-export async function loadNativeStudySetCards(
-  nodes: MindNode[],
-  onBatch?: (cards: MnCard[]) => void,
-  batchSize = 20,
-): Promise<MnCard[]> {
-  if (!nativeBridgeAvailable() || nodes.length === 0) return []
-  const ids = nodes.map((node) => node.noteid).filter(Boolean)
-  const nodeById = new Map(nodes.map((node) => [node.noteid, node]))
-  const cards: MnCard[] = []
-  for (const group of chunk(ids, batchSize)) {
-    try {
-      const batch: MnCard[] = []
-      const payload = await callNative<{ items?: NoteItem[] }>('cards:read', {
-        noteIds: group,
-      }, 15_000)
-      for (const item of payload?.items ?? []) {
-        if (!item.found || !item.noteid) continue
-        const card = toCard(item, nodeById.get(item.noteid), undefined, {}, undefined)
-        batch.push(card)
-        cards.push(card)
-      }
-      if (batch.length > 0) onBatch?.(batch)
-    } catch {
-      // 某批原生直读失败时继续后续批次。
-    }
+export async function loadCitationKeys(): Promise<Record<string, string>> {
+  if (!nativeBridgeAvailable()) return {}
+  const values: Record<string, string> = {}
+  try {
+    const result = await callNative<{ values?: Record<string, string> }>('citekey:list')
+    Object.assign(values, result?.values ?? {})
+  } catch {
+    // 读不到共享缓存时只用 Zotero 索引。
   }
-  return cards
+  const index = await loadCitekeyIndex()
+  return { ...values, ...index }
 }
 
 async function loadDocuments(topicId: string): Promise<DocumentItem[]> {
@@ -149,143 +107,83 @@ async function batchGet(noteIds: string[], batchSize: number): Promise<NoteItem[
   return results.flatMap((result) => result.items ?? [])
 }
 
-export async function loadCitationKeys(): Promise<Record<string, string>> {
-  if (!nativeBridgeAvailable()) return {}
-  const values: Record<string, string> = {}
-  try {
-    const result = await callNative<{ values?: Record<string, string> }>('citekey:list')
-    Object.assign(values, result?.values ?? {})
-  } catch {
-    // 读不到共享缓存时只用 Zotero 索引。
-  }
-  const index = await loadCitekeyIndex()
-  return { ...values, ...index }
-}
-
-function readCitationKey(
-  card: NoteItem,
-  citekeys: Record<string, string> = {},
-  docMd5?: string,
-): string | undefined {
-  for (const value of Object.values(card.addonValues ?? {})) {
-    if (typeof value === 'string') {
-      try {
-        const parsed = JSON.parse(value) as { citationKey?: string }
-        if (parsed?.citationKey) return parsed.citationKey
-      } catch {
-        // 非 JSON 的插件字段按普通文本跳过。
-      }
-    }
-    if (value && typeof value === 'object') {
-      const record = value as Record<string, unknown>
-      if (typeof record.citationKey === 'string') return record.citationKey
-      if (typeof record.zoteroKey === 'string') return record.zoteroKey
-    }
-  }
-  const meta = readZoteroMeta(cardTexts(card))
-  if (meta?.citationKey) return meta.citationKey
-  if (meta?.itemKey && citekeys[meta.itemKey]) return citekeys[meta.itemKey]
-  if (meta?.docMd5 && citekeys[meta.docMd5]) return citekeys[meta.docMd5]
-  if (docMd5 && citekeys[docMd5]) return citekeys[docMd5]
-  const tag = card.hashtags?.find((item) => item.startsWith('cite:'))
-  return tag?.slice('cite:'.length)
-}
-
-function readKind(card: NoteItem): CardKind {
-  if (card.hashtags?.some((tag) => tag === '文献' || tag.startsWith('kind/literature'))) {
-    return 'literature'
-  }
-  if (card.sourceAnchor?.hasExcerpt || card.texts?.some((item) => item.excerpt)) {
-    return 'excerpt'
-  }
-  return 'note'
+export interface DetailOptions {
+  /** 每批读取的卡片数量。 */
+  batchSize?: number
+  /** 详情已经就绪的卡片不再读取。 */
+  skip?: (noteId: string) => boolean
+  /** 每读到一批就回调一次，界面据此分批提交。 */
+  onBatch?: (cards: MnCard[]) => void
 }
 
 /**
- * 卡片标题。
+ * 用原生直读补齐已经拿到节点身份的卡片详情。
  *
- * `items[].title` 是完整的显示标题，卡片没有标题时为空串。
- * `preview` 是正文首段的兜底，不能充当标题，
- * 因此只有接口没有返回标题字段时才退回脑图节点。
+ * 批次之间让出主线程，界面可以在读取期间继续响应输入。
  */
-function readTitle(card: NoteItem, node: MindNode | undefined): string {
-  if (typeof card.title === 'string') return card.title.trim()
-  return (node?.title ?? '').trim()
-}
-
-/** 宿主的显示预览：有标题时是标题，没有标题时取正文首段。 */
-function readPreview(card: NoteItem, node: MindNode | undefined): string {
-  if (typeof card.preview === 'string') return card.preview.trim()
-  return (node?.preview ?? '').trim()
-}
-
-function toCard(
-  card: NoteItem,
-  node: MindNode | undefined,
-  docTitle: string | undefined,
-  citekeys: Record<string, string> = {},
-  docMd5?: string,
-): MnCard {
-  const page = card.sourceAnchor?.page ?? node?.docPage
-  const excerpt = readExcerpt(card)
-  const richHtml = readRichHtml(card)
-  const media = collectMedia(card.parts, [...cardTexts(card), excerpt, richHtml ?? ''])
-  return {
-    id: card.noteid ?? node?.noteid ?? '',
-    title: readTitle(card, node),
-    preview: readPreview(card, node),
-    excerpt,
-    excerptHtml: richHtml,
-    media: media.items,
-    comments: readComments(card, excerpt),
-    tags: card.hashtags ?? [],
-    page: typeof page === 'number' ? page : undefined,
-    documentTitle: docTitle,
-    citationKey: readCitationKey(card, citekeys, docMd5),
-    colorIndex: card.metadata?.colorIndex,
-    kind: readKind(card),
-  }
-}
-
-export async function loadStudySetCards(
-  topicId: string,
-  capabilities: Capabilities,
-): Promise<{ cards: MnCard[]; truncated: boolean }> {
-  const [tree, documents] = await Promise.all([loadTree(topicId), loadDocuments(topicId)])
-  if (tree.nodes.length === 0) return { cards: [], truncated: tree.truncated }
-
-  const nodeById = new Map(tree.nodes.map((node) => [node.noteid, node]))
-  const docTitles = new Map(
-    documents
-      .filter((item): item is DocumentItem & { bookmd5: string } => Boolean(item.bookmd5))
-      .map((item) => [item.bookmd5, item.title ?? '']),
-  )
-
-  const batchSize = capabilities.noteMetadata?.maxNoteIds ?? NOTE_BATCH_LIMIT
-  const [items, citekeys] = await Promise.all([
-    batchGet(
-      tree.nodes.map((node) => node.noteid),
-      batchSize,
-    ),
-    loadCitationKeys(),
-  ])
-
-  const cards: MnCard[] = []
-  for (const item of items) {
-    if (!item.found || !item.noteid) continue
-    const node = nodeById.get(item.noteid)
-    const bookmd5 = item.sourceAnchor?.bookmd5 ?? node?.docBookmd5
-    cards.push(
-      toCard(item, node, bookmd5 ? docTitles.get(bookmd5) : undefined, citekeys, bookmd5),
-    )
-  }
-  return { cards, truncated: tree.truncated }
-}
-
-export async function loadCards(
-  noteIds: string[],
-  topicId?: string,
+export async function loadNativeCardDetails(
+  nodes: MindNode[],
+  options: DetailOptions = {},
 ): Promise<MnCard[]> {
+  if (!nativeBridgeAvailable() || nodes.length === 0) return []
+  const batchSize = options.batchSize ?? NATIVE_BATCH_LIMIT
+  const nodeById = new Map(nodes.map((node) => [node.noteid, node]))
+  const ids = nodes.map((node) => node.noteid).filter(Boolean)
+  const cards: MnCard[] = []
+  for (const group of chunk(ids, batchSize)) {
+    const wanted = options.skip ? group.filter((id) => !options.skip?.(id)) : group
+    if (wanted.length === 0) continue
+    // 每批之间让出主线程，界面在读取期间仍然能响应输入与滚动。
+    if (cards.length > 0) await new Promise((resolve) => setTimeout(resolve, 0))
+    try {
+      const batch: MnCard[] = []
+      const payload = await callNative<{ items?: NoteItem[] }>(
+        'cards:read',
+        { noteIds: wanted },
+        15_000,
+      )
+      for (const item of payload?.items ?? []) {
+        if (!item.found || !item.noteid) continue
+        const card = toCard(item, nodeById.get(item.noteid), undefined, {}, undefined)
+        batch.push(card)
+        cards.push(card)
+      }
+      if (batch.length > 0) options.onBatch?.(batch)
+    } catch {
+      // 某批原生直读失败时继续后续批次。
+    }
+  }
+  return cards
+}
+
+/**
+ * 按标识直读一批卡片的详情。
+ *
+ * 视口里的卡片一次读完，宿主调用次数因此与滚动次数成正比，
+ * 而不是与卡片总数成正比。
+ */
+export async function loadNativeCardBatch(noteIds: string[]): Promise<MnCard[]> {
+  if (!nativeBridgeAvailable() || noteIds.length === 0) return []
+  const unique = [...new Set(noteIds.filter(Boolean))].slice(0, VISIBLE_BATCH_LIMIT)
+  try {
+    const payload = await callNative<{ items?: NoteItem[] }>(
+      'cards:read',
+      { noteIds: unique },
+      15_000,
+    )
+    const cards: MnCard[] = []
+    for (const item of payload?.items ?? []) {
+      if (!item.found || !item.noteid) continue
+      cards.push(toCard(item, undefined, undefined, {}, item.sourceAnchor?.bookmd5 ?? undefined))
+    }
+    return cards
+  } catch {
+    return []
+  }
+}
+
+/** 按标识批量读卡，用于正文里的卡片刷新。 */
+export async function loadCards(noteIds: string[], topicId?: string): Promise<MnCard[]> {
   const unique = [...new Set(noteIds.filter(Boolean))]
   if (unique.length === 0) return []
 
@@ -330,7 +228,15 @@ export async function loadCardDirect(noteId: string, isExcerpt = false): Promise
         isExcerpt,
       })
       const item = payload?.items?.[0]
-      if (item?.found && item.noteid) return toCard(item, undefined, undefined, {}, item.sourceAnchor?.bookmd5 ?? undefined)
+      if (item?.found && item.noteid) {
+        return toCard(
+          item,
+          undefined,
+          undefined,
+          {},
+          item.sourceAnchor?.bookmd5 ?? undefined,
+        )
+      }
     } catch {
       // 直读失败时回落到网页桥。
     }

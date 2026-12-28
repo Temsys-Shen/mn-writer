@@ -6,7 +6,12 @@
 
 import type { Editor } from '@tiptap/core'
 import { useMemo } from 'react'
-import { buildAssociationIndex, findAssociations, type AssociationHit } from '../lib/associations'
+import {
+  buildAssociationIndex,
+  findAssociations,
+  type AssociationHit,
+  type AssociationIndex,
+} from '../lib/associations'
 import type { CardFeedbackValue } from '../lib/cardFeedback'
 import type { CitationIndex } from '../lib/citationIndex'
 import {
@@ -14,9 +19,15 @@ import {
   findConceptBridges,
   MIN_DIRECT_HITS,
   searchConceptCards,
+  type ConceptIndex,
 } from '../lib/conceptExpansion'
 import type { WritingContext } from '../lib/context'
-import { buildRelevanceIndex, searchRelevantCards, type RelevanceHit } from '../lib/relevance'
+import {
+  buildRelevanceIndex,
+  searchRelevantCards,
+  type RelevanceHit,
+  type RelevanceIndex,
+} from '../lib/relevance'
 import type { MnCard } from '../types'
 import { useWritingContext } from './useWritingContext'
 
@@ -36,6 +47,23 @@ export interface WritingRelevanceOptions {
   citationIndex?: CitationIndex
 }
 
+/** 没有上下文时使用的空索引。引用稳定，不会触发重算。 */
+const EMPTY_RELEVANCE_INDEX: RelevanceIndex = {
+  profiles: new Map(),
+  idf: new Map(),
+  docCount: 0,
+}
+
+const EMPTY_CONCEPT_INDEX: ConceptIndex = {
+  profiles: new Map(),
+  idf: new Map(),
+  frequency: new Map(),
+  prominent: new Set(),
+  docCount: 0,
+}
+
+const EMPTY_ASSOCIATION_INDEX: AssociationIndex = { cards: [], terms: new Map() }
+
 export function useWritingRelevance(
   editor: Editor | null,
   cards: MnCard[],
@@ -47,9 +75,25 @@ export function useWritingRelevance(
   const feedback = options.feedback
   const usage = options.usage
   const citationIndex = options.citationIndex
-  const index = useMemo(() => buildRelevanceIndex(cards), [cards])
-  const conceptIndex = useMemo(() => buildConceptIndex(cards), [cards])
-  const catalog = useMemo(() => buildAssociationIndex(cards), [cards])
+  /**
+   * 三份索引只在有写作上下文时构建。
+   *
+   * 上下文为空时光标不在正文里，检索结果无人查看，
+   * 而三份索引都要遍历全部卡片，在主线程上是纯开销。
+   */
+  const active = context !== null
+  const index = useMemo(
+    () => (active ? buildRelevanceIndex(cards) : EMPTY_RELEVANCE_INDEX),
+    [active, cards],
+  )
+  const conceptIndex = useMemo(
+    () => (active ? buildConceptIndex(cards) : EMPTY_CONCEPT_INDEX),
+    [active, cards],
+  )
+  const catalog = useMemo(
+    () => (active ? buildAssociationIndex(cards) : EMPTY_ASSOCIATION_INDEX),
+    [active, cards],
+  )
 
   const hits = useMemo(() => {
     if (!context) return []

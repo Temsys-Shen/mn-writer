@@ -6,7 +6,12 @@
  */
 
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
-import { CITATION_PATTERN, matchCitationCards, parseCitation } from './citationScan'
+import {
+  buildCitationCardIndex,
+  CITATION_PATTERN,
+  matchCitationCards,
+  parseCitation,
+} from './citationScan'
 import type { MnCard } from '../types'
 
 export interface CitationEntry {
@@ -149,13 +154,14 @@ export function scanCitations(doc: ProseMirrorNode): {
  */
 export function buildCitationIndex(doc: ProseMirrorNode, cards: MnCard[]): CitationIndex {
   const { entries, sections } = scanCitations(doc)
+  const index = buildCitationCardIndex(cards)
   for (const entry of entries) {
     entry.cards = matchCitationCards(cards, {
       text: entry.text,
       key: entry.key,
       author: entry.author,
       year: entry.year,
-    })
+    }, index)
   }
   return { entries, sections }
 }

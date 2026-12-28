@@ -1,4 +1,4 @@
-import type { WriterDocument } from '../types'
+import type { WriterDocument, WriterFolder } from '../types'
 import { callNative, nativeBridgeAvailable } from '../mn/native'
 import { parseKnowledge, type KnowledgeStore } from './knowledge'
 import { normalizeContent } from './normalizeCard'
@@ -11,6 +11,8 @@ export const STORAGE_KEYS = {
   cardView: 'mn-writer:card-view:v1',
   panelSize: 'mn-writer:panel-size',
   knowledge: 'mn-writer:knowledge:v1',
+  cards: 'mn-writer:cards-snapshot:v1',
+  folders: 'mn-writer:folders:v1',
 } as const
 
 /** 写在 NSUserDefaults 里的轻量设置。 */
@@ -19,6 +21,8 @@ const PREFERENCE_KEYS = [
   STORAGE_KEYS.theme,
   STORAGE_KEYS.cardView,
   STORAGE_KEYS.panelSize,
+  STORAGE_KEYS.cards,
+  STORAGE_KEYS.folders,
 ]
 const DOCS_KEY = STORAGE_KEYS.documents
 const ACTIVE_KEY = STORAGE_KEYS.activeId
@@ -212,6 +216,36 @@ export function loadActiveId(documents: WriterDocument[]): string {
   const stored = readStoredValue(ACTIVE_KEY)
   if (stored && documents.some((doc) => doc.id === stored)) return stored
   return documents[0]?.id ?? ''
+}
+
+/** 读取文稿文件夹。数据损坏时按没有文件夹处理。 */
+export function loadFolders(): WriterFolder[] {
+  const raw = readStoredValue(STORAGE_KEYS.folders)
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw) as WriterFolder[]
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .filter((item) => Boolean(item?.id) && typeof item?.name === 'string')
+      .map((item) => ({
+        id: String(item.id),
+        name: String(item.name),
+        parentId: item.parentId ? String(item.parentId) : null,
+        createdAt: Number(item.createdAt) || Date.now(),
+        updatedAt: Number(item.updatedAt) || Date.now(),
+      }))
+  } catch {
+    return []
+  }
+}
+
+/** 写入文稿文件夹。 */
+export function persistFolders(folders: WriterFolder[]): boolean {
+  try {
+    return writeStoredValue(STORAGE_KEYS.folders, JSON.stringify(folders))
+  } catch {
+    return false
+  }
 }
 
 export function persistActiveId(id: string): void {
