@@ -8,6 +8,7 @@
  * - 标签用 TagPlus 图标唤起标签面板，标签自身可轻扫移除。
  *
  * 手势的裁决交给 useRowGesture，轻扫与拖拽互斥，不会同时发生。
+ * 同一列表同时最多展开一行抽屉，展开状态由文稿面板统一管理。
  */
 
 import { FolderInput, TagPlus, Trash2, X } from 'lucide-react'
@@ -16,21 +17,21 @@ import { relativeTime } from '../../lib/format'
 import type { WriterDocument } from '../../types'
 import { useRowGesture } from './useRowGesture'
 
-export interface DocFolderChoice {
-  id: string
-  label: string
-}
-
 interface DocRowProps {
   doc: WriterDocument
   isActive: boolean
-  /** 可以移入的文件夹，按完整路径给出名称。 */
-  folderChoices: DocFolderChoice[]
+  /** 是否存在可移入的目标位置。 */
+  canMove: boolean
+  /** 当前这一行是否展开动作抽屉。 */
+  drawerOpen: boolean
   /** 拖拽经过时的落点提示，null 表示不在落点上。 */
   isDropTarget: 'before' | 'after' | null
   onSelect: () => void
   onDelete: () => void
-  onMove: (folderId: string | null) => void
+  /** 打开移动文稿对话框。 */
+  onMove: () => void
+  /** 抽屉展开或收起时通知文稿面板。 */
+  onDrawerOpenChange: (open: boolean) => void
   onRemoveTag: (tag: string) => void
   /** 打开标签面板。 */
   onOpenTagPicker: (documentId: string, anchor: HTMLElement) => void
@@ -45,11 +46,13 @@ interface DocRowProps {
 export function DocRow({
   doc,
   isActive,
-  folderChoices,
+  canMove,
+  drawerOpen,
   isDropTarget,
   onSelect,
   onDelete,
   onMove,
+  onDrawerOpenChange,
   onRemoveTag,
   onOpenTagPicker,
   onDragStart,
@@ -59,6 +62,8 @@ export function DocRow({
   const [removingTag, setRemovingTag] = useState<string | null>(null)
 
   const gesture = useRowGesture({
+    isOpen: drawerOpen,
+    onOpenChange: onDrawerOpenChange,
     onSelect,
     onDragStart: (x, y) => onDragStart(doc.id, doc.title || '未命名文稿', x, y),
     onDragMove,
@@ -94,11 +99,6 @@ export function DocRow({
     }
   }
 
-  /** 可移入的文件夹菜单，首个即动作抽屉里的“移动”。 */
-  const moveTargets = folderChoices.filter((choice) => choice.id !== doc.folderId)
-  /** 移动菜单是否展开。 */
-  const [moveOpen, setMoveOpen] = useState(false)
-
   return (
     <div
       className={`doc-row${isActive ? ' is-active' : ''}${gesture.dragging ? ' is-dragging' : ''}${
@@ -111,7 +111,7 @@ export function DocRow({
       onWheel={gesture.onWheel}
     >
       {/* 动作抽屉：向左滑出移动与删除，向右滑出加标签。抽屉展开时按钮才进入无障碍树。 */}
-      <div className="doc-row-underlay" aria-hidden="true">
+      <div className="doc-row-underlay" aria-hidden={gesture.offset === 0}>
         <div className="doc-row-underlay-group">
           <button
             type="button"
@@ -127,30 +127,20 @@ export function DocRow({
           </button>
         </div>
         <div className="doc-row-underlay-group">
-          <div className="doc-row-move">
-            <button
-              type="button"
-              className="doc-row-underlay-action is-move"
-              onClick={(event) => {
-                event.stopPropagation()
-                setMoveOpen((open) => !open)
-              }}
-              tabIndex={gesture.offset === 0 ? -1 : 0}
-            >
-              <FolderInput size={15} strokeWidth={2} />
-              <span>移动</span>
-            </button>
-            {moveOpen && (
-              <div className="doc-row-move-menu">
-                <button type="button" onClick={() => onMove(null)}>根目录</button>
-                {moveTargets.map((choice) => (
-                  <button key={choice.id} type="button" onClick={() => onMove(choice.id)}>
-                    {choice.label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+          <button
+            type="button"
+            className="doc-row-underlay-action is-move"
+            disabled={!canMove}
+            onClick={(event) => {
+              event.stopPropagation()
+              onMove()
+            }}
+            tabIndex={gesture.offset === 0 ? -1 : 0}
+            aria-label={`移动「${doc.title || '未命名文稿'}」`}
+          >
+            <FolderInput size={15} strokeWidth={2} />
+            <span>移动</span>
+          </button>
           <button
             type="button"
             className="doc-row-underlay-action is-delete"
@@ -231,13 +221,13 @@ export function DocRow({
             <button
               type="button"
               className="doc-row-action"
-              disabled={moveTargets.length === 0}
+              disabled={!canMove}
               onClick={(event) => {
                 event.stopPropagation()
-                setMoveOpen((open) => !open)
+                onMove()
               }}
-              title="移入文件夹"
-              aria-label={`把「${doc.title || '未命名文稿'}」移入文件夹`}
+              title="移动文稿"
+              aria-label={`移动「${doc.title || '未命名文稿'}」`}
             >
               <FolderInput size={14} strokeWidth={2} />
             </button>

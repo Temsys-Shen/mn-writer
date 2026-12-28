@@ -17,6 +17,10 @@ import {
 } from '../../lib/rowGesture'
 
 export interface RowGestureOptions {
+  /** 当前是否处于展开状态，由父组件统一裁决。 */
+  isOpen: boolean
+  /** 展开或收起时通知父组件。 */
+  onOpenChange: (open: boolean) => void
   /** 单击文稿。 */
   onSelect: () => void
   /** 长按进入拖拽，坐标为指针位置。 */
@@ -46,7 +50,14 @@ export interface RowGesture {
   onWheel: (event: React.WheelEvent<HTMLElement>) => void
 }
 
-export function useRowGesture({ onSelect, onDragStart, onDragMove, onDragEnd }: RowGestureOptions): RowGesture {
+export function useRowGesture({
+  isOpen,
+  onOpenChange,
+  onSelect,
+  onDragStart,
+  onDragMove,
+  onDragEnd,
+}: RowGestureOptions): RowGesture {
   const [offset, setOffset] = useState(0)
   const [swiping, setSwiping] = useState(false)
   const [dragging, setDragging] = useState(false)
@@ -62,10 +73,10 @@ export function useRowGesture({ onSelect, onDragStart, onDragMove, onDragEnd }: 
   const windowListenerRef = useRef<(() => void) | null>(null)
 
   // 把最新的回调记到 ref 上，窗口监听才不会读到过期的闭包。
-  const handlersRef = useRef({ onSelect, onDragStart, onDragMove, onDragEnd })
+  const handlersRef = useRef({ onOpenChange, onSelect, onDragStart, onDragMove, onDragEnd })
   useEffect(() => {
-    handlersRef.current = { onSelect, onDragStart, onDragMove, onDragEnd }
-  }, [onDragEnd, onDragMove, onDragStart, onSelect])
+    handlersRef.current = { onOpenChange, onSelect, onDragStart, onDragMove, onDragEnd }
+  }, [onDragEnd, onDragMove, onOpenChange, onDragStart, onSelect])
 
   const applyOffset = useCallback((next: number) => {
     offsetRef.current = next
@@ -88,6 +99,8 @@ export function useRowGesture({ onSelect, onDragStart, onDragMove, onDragEnd }: 
     (next: number) => {
       setSwiping(true)
       applyOffset(next)
+      // 一开始轻扫就接管展开状态，原先展开的文稿行随即收起。
+      handlersRef.current.onOpenChange(true)
     },
     [applyOffset],
   )
@@ -98,6 +111,15 @@ export function useRowGesture({ onSelect, onDragStart, onDragMove, onDragEnd }: 
       applyOffset(next)
     },
     [applyOffset],
+  )
+
+  /** 落位后同步展开状态，父组件据此保证同时最多展开一行。 */
+  const settleSwipe = useCallback(
+    (next: number) => {
+      endSwipe(next)
+      handlersRef.current.onOpenChange(next !== 0)
+    },
+    [endSwipe],
   )
 
   /** 拖拽态下更新坐标与移动标记。 */
@@ -111,8 +133,8 @@ export function useRowGesture({ onSelect, onDragStart, onDragMove, onDragEnd }: 
   }, [])
 
   const finishSwipe = useCallback(() => {
-    endSwipe(snapSwipeOffset(offsetRef.current))
-  }, [endSwipe])
+    settleSwipe(snapSwipeOffset(offsetRef.current))
+  }, [settleSwipe])
 
   /** 双指横扫的收尾计时。 */
   const wheelTimerRef = useRef<number | null>(null)
@@ -122,17 +144,23 @@ export function useRowGesture({ onSelect, onDragStart, onDragMove, onDragEnd }: 
     (event: React.WheelEvent<HTMLElement>) => {
       if (Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return
       event.preventDefault()
-      setSwiping(true)
       // 触控板横向滚动的方向与手指相反，取负号让抽屉跟着手指走。
-      applyOffset(dampSwipeOffset(offsetRef.current - event.deltaX))
+      beginSwipe(dampSwipeOffset(offsetRef.current - event.deltaX))
       if (wheelTimerRef.current !== null) window.clearTimeout(wheelTimerRef.current)
       wheelTimerRef.current = window.setTimeout(() => {
         wheelTimerRef.current = null
         finishSwipe()
       }, 140)
     },
-    [applyOffset, finishSwipe],
+    [beginSwipe, finishSwipe],
   )
+
+  // 其他文稿展开以后，这一行收到收起指令并归位。
+  useEffect(() => {
+    if (isOpen || offsetRef.current === 0) return
+    setSwiping(false)
+    endSwipe(0)
+  }, [endSwipe, isOpen])
 
   // 指针在行外松开、窗口失焦时也要收掉拖拽态，投放提示不能留在屏幕上。
   useEffect(() => {
@@ -171,6 +199,7 @@ export function useRowGesture({ onSelect, onDragStart, onDragMove, onDragEnd }: 
 
       const phase = phaseRef.current
       if (phase === 'swipe') {
+        phaseRef.current = 'idle'
         finishSwipe()
         return
       }
@@ -182,7 +211,7 @@ export function useRowGesture({ onSelect, onDragStart, onDragMove, onDragEnd }: 
       }
       phaseRef.current = 'idle'
       if (offsetRef.current !== 0) {
-        endSwipe(0)
+        settleSwipe(0)
         return
       }
       handlersRef.current.onSelect()
@@ -195,7 +224,7 @@ export function useRowGesture({ onSelect, onDragStart, onDragMove, onDragEnd }: 
       window.removeEventListener('pointerup', up)
       window.removeEventListener('pointercancel', up)
     }
-  }, [beginSwipe, clearHoldTimer, endSwipe, finishSwipe, stopWindowListener, trackDrag])
+  }, [beginSwipe, clearHoldTimer, settleSwipe, finishSwipe, stopWindowListener, trackDrag])
 
   const onPointerDown = useCallback(
     (event: React.PointerEvent<HTMLElement>) => {
@@ -229,6 +258,7 @@ export function useRowGesture({ onSelect, onDragStart, onDragMove, onDragEnd }: 
           dragOriginRef.current = { x: event.clientX, y: event.clientY }
           dragMovedRef.current = false
           applyOffset(0)
+          handlersRef.current.onOpenChange(false)
           handlersRef.current.onDragStart(event.clientX, event.clientY)
         }, HOLD_TO_DRAG_DELAY)
       }
@@ -282,6 +312,7 @@ export function useRowGesture({ onSelect, onDragStart, onDragMove, onDragEnd }: 
 
       const phase = phaseRef.current
       if (phase === 'swipe') {
+        phaseRef.current = 'idle'
         finishSwipe()
         return
       }
@@ -295,13 +326,13 @@ export function useRowGesture({ onSelect, onDragStart, onDragMove, onDragEnd }: 
         phaseRef.current = 'idle'
         // 已经滑开的行先收回，未滑开的行才是选中。
         if (offsetRef.current !== 0) {
-          endSwipe(0)
+          settleSwipe(0)
           return
         }
         handlersRef.current.onSelect()
       }
     },
-    [clearHoldTimer, endSwipe, finishSwipe, stopWindowListener],
+    [clearHoldTimer, settleSwipe, finishSwipe, stopWindowListener],
   )
 
   const onPointerCancel = useCallback(
@@ -312,9 +343,10 @@ export function useRowGesture({ onSelect, onDragStart, onDragMove, onDragEnd }: 
       stopWindowListener()
       phaseRef.current = 'idle'
       setDragging(false)
-      applyOffset(0)
+      setSwiping(false)
+      settleSwipe(0)
     },
-    [applyOffset, clearHoldTimer, stopWindowListener],
+    [clearHoldTimer, settleSwipe, stopWindowListener],
   )
 
   useEffect(() => {

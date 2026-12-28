@@ -424,54 +424,6 @@ textarea,
   background: color-mix(in srgb, var(--accent) 72%, #000);
 }
 
-/* 移动按钮展开的文件夹菜单。 */
-.doc-row-move {
-  position: relative;
-  display: flex;
-}
-
-.doc-row-move > summary {
-  list-style: none;
-  cursor: pointer;
-}
-
-.doc-row-move > summary::-webkit-details-marker {
-  display: none;
-}
-
-.doc-row-move-menu {
-  position: absolute;
-  left: 0;
-  top: calc(100% + 6px);
-  z-index: 40;
-  display: flex;
-  flex-direction: column;
-  min-width: 180px;
-  max-height: 260px;
-  overflow-y: auto;
-  padding: 4px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg-elevated);
-  box-shadow: var(--shadow-lg);
-}
-
-.doc-row-move-menu button {
-  padding: 7px 10px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--fg);
-  font: inherit;
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.doc-row-move-menu button:hover {
-  background: var(--surface-muted);
-}
-
 .doc-row-underlay-action.is-delete {
   background: var(--danger);
 }
@@ -2411,7 +2363,8 @@ textarea,
 }
 
 .confirm-cancel,
-.confirm-danger {
+.confirm-danger,
+.confirm-primary {
   height: 32px;
   padding: 0 12px;
   border-radius: 8px;
@@ -2437,6 +2390,181 @@ textarea,
 
 .confirm-danger:hover {
   filter: brightness(1.06);
+}
+
+.confirm-primary {
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.confirm-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.confirm-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* 移动文稿：先选择目标文件夹，再确认移动。 */
+
+.move-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(420px, calc(100vw - 32px));
+  max-height: min(620px, calc(100vh - 40px));
+  padding: 18px;
+}
+
+.move-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.move-dialog-heading {
+  min-width: 0;
+}
+
+.move-dialog-doc {
+  margin: 4px 0 0;
+  overflow: hidden;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.move-dialog-close {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-faint);
+}
+
+.move-dialog-close:hover {
+  background: var(--surface-muted);
+  color: var(--ink);
+}
+
+.move-dialog-current {
+  margin: 12px 0 0;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.move-dialog-current span {
+  color: var(--ink);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.move-dialog-fieldset {
+  min-width: 0;
+  margin: 14px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.move-dialog-legend {
+  margin-bottom: 6px;
+  padding: 0;
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.move-destination-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: min(280px, 42vh);
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+}
+
+.move-destination {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.move-destination:hover:not(.is-current) {
+  background: var(--surface-muted);
+  color: var(--ink);
+}
+
+.move-destination.is-selected {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.move-destination.is-current {
+  color: var(--ink-faint);
+  cursor: default;
+}
+
+.move-destination input {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.move-destination-icon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+}
+
+.move-destination-label {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.move-destination-badge {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface-muted);
+  color: var(--ink-faint);
+  font-size: 10.5px;
+}
+
+.move-dialog-target {
+  min-height: 18px;
+  margin: 10px 0 0;
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.move-dialog-actions {
+  margin-top: 12px;
 }
 
 .picker-head {

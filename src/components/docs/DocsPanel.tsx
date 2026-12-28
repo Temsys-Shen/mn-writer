@@ -9,13 +9,16 @@
  */
 
 import { useCallback, useMemo, useRef, useState } from 'react'
+import { folderPath, folderPathLabel } from '../../lib/folderPath'
+import { showToast } from '../../lib/toast'
 import type { WriterDocument, WriterFolder } from '../../types'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { EmptyState } from '../EmptyState'
 import { DocBreadcrumb } from './DocBreadcrumb'
 import { DocFolderRow } from './DocFolderRow'
-import { DocRow, type DocFolderChoice } from './DocRow'
+import { DocRow } from './DocRow'
 import { DocTagBar, type DocTagCount } from './DocTagBar'
+import { MoveDocumentDialog } from './MoveDocumentDialog'
 import { TagPicker } from './TagPicker'
 
 interface DocsPanelProps {
@@ -42,25 +45,6 @@ interface DropPoint {
   before: boolean
 }
 
-/** 从根层到指定文件夹的路径。 */
-function pathOf(folders: WriterFolder[], id: string | null): WriterFolder[] {
-  const byId = new Map(folders.map((folder) => [folder.id, folder]))
-  const path: WriterFolder[] = []
-  let current = id ? byId.get(id) : undefined
-  while (current) {
-    path.unshift(current)
-    current = current.parentId ? byId.get(current.parentId) : undefined
-  }
-  return path
-}
-
-/** 文件夹的完整路径名称。 */
-function labelOf(folders: WriterFolder[], id: string): string {
-  return pathOf(folders, id)
-    .map((folder) => folder.name)
-    .join(' / ')
-}
-
 export function DocsPanel({
   documents,
   folders,
@@ -82,6 +66,10 @@ export function DocsPanel({
   const [name, setName] = useState('')
   const [pendingFolder, setPendingFolder] = useState<WriterFolder | null>(null)
   const [pendingDocument, setPendingDocument] = useState<WriterDocument | null>(null)
+  /** 当前展开动作抽屉的文稿，空值表示全部收起。 */
+  const [openDocId, setOpenDocId] = useState<string | null>(null)
+  /** 正在选择移动目标的文稿。 */
+  const [movingDocId, setMovingDocId] = useState<string | null>(null)
 
   /** 正在拖拽的文稿与幽灵卡片位置。 */
   const [drag, setDrag] = useState<{ title: string; x: number; y: number } | null>(null)
@@ -99,7 +87,7 @@ export function DocsPanel({
   const folderOf = (doc: WriterDocument): string | null =>
     doc.folderId && folderIds.has(doc.folderId) ? doc.folderId : null
 
-  const path = useMemo(() => pathOf(folders, folderId), [folders, folderId])
+  const path = useMemo(() => folderPath(folders, folderId), [folders, folderId])
 
   const childFolders = useMemo(
     () => folders.filter((folder) => (folder.parentId ?? null) === folderId),
@@ -144,16 +132,58 @@ export function DocsPanel({
     [documents, folderId, folderIds, selectedTags],
   )
 
-  const folderChoices = useMemo<DocFolderChoice[]>(
-    () =>
-      folders.map((folder) => ({
-        id: folder.id,
-        label: labelOf(folders, folder.id),
-      })),
-    [folders],
+  const movingDocument = movingDocId
+    ? documents.find((doc) => doc.id === movingDocId) ?? null
+    : null
+
+  /** 当前列表中真实存在的展开行，避免文稿移走后留下过期状态。 */
+  const activeOpenDocId =
+    openDocId && visibleDocuments.some((doc) => doc.id === openDocId) ? openDocId : null
+
+  const handleSelectDocument = useCallback(
+    (id: string) => {
+      setOpenDocId(null)
+      onSelectDocument(id)
+    },
+    [onSelectDocument],
+  )
+
+  const handleDrawerOpenChange = useCallback((docId: string, open: boolean) => {
+    setOpenDocId((current) => {
+      if (open) return docId
+      return current === docId ? null : current
+    })
+  }, [])
+
+  const navigateToFolder = useCallback((next: string | null) => {
+    setOpenDocId(null)
+    setFolderId(next)
+  }, [])
+
+  /** 点击移动入口只打开目标选择，此时不改动文稿位置。 */
+  const openMoveDialog = useCallback((docId: string) => {
+    setOpenDocId(null)
+    setMovingDocId(docId)
+  }, [])
+
+  const closeMoveDialog = useCallback(() => {
+    setMovingDocId(null)
+  }, [])
+
+  const confirmMove = useCallback(
+    (target: string | null) => {
+      if (!movingDocId) return
+      const targetLabel = target === null ? '根目录' : folderPathLabel(folders, target)
+      onMoveDocument(movingDocId, target)
+      setMovingDocId(null)
+      setOpenDocId(null)
+      showToast(target === null ? '已移到根目录' : `已移到「${targetLabel}」`)
+    },
+    [folders, movingDocId, onMoveDocument],
   )
 
   const toggleTag = (tag: string) => {
+    setOpenDocId(null)
     setSelectedTags((current) =>
       current.includes(tag) ? current.filter((item) => item !== tag) : [...current, tag],
     )
@@ -169,12 +199,14 @@ export function DocsPanel({
 
   /** 打开标签面板。 */
   const openTagPicker = useCallback((docId: string, anchor: HTMLElement) => {
+    setOpenDocId(null)
     setTagPicker({ docId, anchor })
   }, [])
 
   const toggleDocTag = useCallback(
     (tag: string) => {
       if (!tagPicker) return
+      setOpenDocId(null)
       const doc = documents.find((item) => item.id === tagPicker.docId)
       if (!doc) return
       if ((doc.tags ?? []).includes(tag)) onRemoveTag(tagPicker.docId, tag)
@@ -206,6 +238,7 @@ export function DocsPanel({
 
   const handleDragStart = useCallback(
     (documentId: string, title: string, x: number, y: number) => {
+      setOpenDocId(null)
       dragStateRef.current = { docId: documentId, title, x, y }
       setDrag({ title, x, y })
     },
@@ -270,7 +303,7 @@ export function DocsPanel({
       <DocBreadcrumb
         path={path}
         dropFolderId={dropPoint?.kind === 'breadcrumb' ? dropPoint.id : null}
-        onNavigate={setFolderId}
+        onNavigate={navigateToFolder}
         onCreateFolder={() => setCreating(true)}
         onCreateDocument={() => onNewDocument(folderId)}
       />
@@ -295,7 +328,15 @@ export function DocsPanel({
         </form>
       )}
 
-      <DocTagBar tags={tagCounts} selected={selectedTags} onToggle={toggleTag} onClear={() => setSelectedTags([])} />
+      <DocTagBar
+        tags={tagCounts}
+        selected={selectedTags}
+        onToggle={toggleTag}
+        onClear={() => {
+          setOpenDocId(null)
+          setSelectedTags([])
+        }}
+      />
 
       <div className="doc-list" ref={listRef}>
         {childFolders.map((folder) => (
@@ -304,7 +345,7 @@ export function DocsPanel({
             folder={folder}
             count={counts.get(folder.id) ?? 0}
             isDropTarget={dropPoint?.kind === 'folder' && dropPoint.id === folder.id}
-            onOpen={() => setFolderId(folder.id)}
+            onOpen={() => navigateToFolder(folder.id)}
             onRename={(next) => onRenameFolder(folder.id, next)}
             onDelete={() => setPendingFolder(folder)}
           />
@@ -314,7 +355,8 @@ export function DocsPanel({
             key={doc.id}
             doc={doc}
             isActive={doc.id === activeId}
-            folderChoices={folderChoices}
+            canMove={folderOf(doc) !== null || folders.length > 0}
+            drawerOpen={activeOpenDocId === doc.id}
             isDropTarget={
               dropPoint?.kind === 'row' && dropPoint.id === doc.id
                 ? dropPoint.before
@@ -322,10 +364,14 @@ export function DocsPanel({
                   : 'after'
                 : null
             }
-            onSelect={() => onSelectDocument(doc.id)}
+            onSelect={() => handleSelectDocument(doc.id)}
             onDelete={() => setPendingDocument(doc)}
-            onMove={(target) => onMoveDocument(doc.id, target)}
-            onRemoveTag={(tag) => onRemoveTag(doc.id, tag)}
+            onMove={() => openMoveDialog(doc.id)}
+            onDrawerOpenChange={(open) => handleDrawerOpenChange(doc.id, open)}
+            onRemoveTag={(tag) => {
+              setOpenDocId(null)
+              onRemoveTag(doc.id, tag)
+            }}
             onOpenTagPicker={openTagPicker}
             onDragStart={handleDragStart}
             onDragMove={handleDragMove}
@@ -379,11 +425,24 @@ export function DocsPanel({
         description="正文与卡片引用会一并移除，此操作不可撤销。"
         confirmLabel="删除文稿"
         onConfirm={() => {
-          if (pendingDocument) onDeleteDocument(pendingDocument.id)
+          if (pendingDocument) {
+            setOpenDocId(null)
+            onDeleteDocument(pendingDocument.id)
+          }
           setPendingDocument(null)
         }}
         onCancel={() => setPendingDocument(null)}
       />
+
+      {movingDocument && (
+        <MoveDocumentDialog
+          document={movingDocument}
+          folders={folders}
+          currentFolderId={folderOf(movingDocument)}
+          onConfirm={confirmMove}
+          onCancel={closeMoveDialog}
+        />
+      )}
     </div>
   )
 }
