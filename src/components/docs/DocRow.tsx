@@ -159,7 +159,11 @@ export function DocRow({
       <div
         className="doc-row-surface"
         data-swiping={gesture.swiping ? 'true' : 'false'}
-        style={{ transform: `translateX(${gesture.offset}px)` }}
+        style={
+          gesture.offset !== 0 || gesture.swiping
+            ? { transform: `translateX(${gesture.offset}px)` }
+            : undefined
+        }
         onPointerDown={gesture.onPointerDown}
         onPointerMove={gesture.onPointerMove}
         onPointerUp={gesture.onPointerUp}

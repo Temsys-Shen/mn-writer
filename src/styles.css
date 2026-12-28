@@ -384,12 +384,19 @@ textarea,
   display: flex;
   align-items: stretch;
   justify-content: space-between;
+  border-radius: 10px;
+  overflow: hidden;
+  transform: scale(0.99);
   pointer-events: none;
+  /* 收起动画结束后再缩回，避免滑动过程中露出边缘。 */
+  transition: transform 0s linear 0.22s;
 }
 
 /* 抽屉展开后按钮才可点，未展开时底层不拦截任何事件。 */
 .doc-row.is-swiped .doc-row-underlay {
   pointer-events: auto;
+  transform: none;
+  transition: none;
 }
 
 .doc-row-underlay-group {
@@ -445,7 +452,6 @@ textarea,
   border-radius: 9px;
   background: var(--bg-elevated);
   transition: transform 0.22s var(--ease), background 0.15s var(--ease);
-  will-change: transform;
 }
 
 /* 滑动过程中关掉位移过渡，让表面紧跟手指；松手后恢复过渡做吸附动画。 */
