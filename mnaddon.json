@@ -2,7 +2,7 @@
   "addonid": "top.museday.mn.writer",
   "author": "ShenShichao",
   "title": "MN Writer",
-  "version": "0.20.0",
+  "version": "1.0.0",
   "marginnote_version_min": "4.5.0",
   "immersiveOnly": true,
   "panel": "index.html",
