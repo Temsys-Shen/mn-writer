@@ -45,7 +45,7 @@ export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
   {
     id: 'toggleSurface',
     label: '切换界面形态',
-    default: { key: 'e', meta: true, shift: true, alt: false },
+    default: { key: 'i', meta: true, shift: true, alt: false },
   },
   {
     id: 'openSettings',
@@ -75,8 +75,8 @@ const KEY_SYMBOL: Record<string, string> = {
   arrowright: '→',
   enter: '↵',
   escape: 'esc',
-  backspace: 'delete',
-  delete: 'delete',
+  backspace: '⌫',
+  delete: '⌦',
 }
 
 /** 把组合键写成人能读的形式。 */
@@ -154,8 +154,19 @@ function normalizeMap(raw: unknown): ShortcutMap {
       typeof value.shift === 'boolean' &&
       typeof value.alt === 'boolean'
     ) {
+      // 与旧版出厂组合相同的绑定随默认值升级；其他组合与显式清空保留。
+      if (
+        definition.id === 'toggleSurface' &&
+        value.key.toLowerCase() === 'e' &&
+        value.meta &&
+        value.shift &&
+        !value.alt
+      ) {
+        map[definition.id] = { ...definition.default }
+        continue
+      }
       map[definition.id] = {
-        key: value.key,
+        key: value.key.toLowerCase(),
         meta: value.meta,
         shift: value.shift,
         alt: value.alt,

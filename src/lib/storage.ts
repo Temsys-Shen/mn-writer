@@ -14,6 +14,7 @@ export const STORAGE_KEYS = {
   cards: 'mn-writer:cards-snapshot:v1',
   folders: 'mn-writer:folders:v1',
   shortcuts: 'mn-writer:shortcuts:v1',
+  openExcerptMenu: 'mn-writer:open-excerpt-menu:v1',
 } as const
 
 /** 写在 NSUserDefaults 里的轻量设置。 */
@@ -25,6 +26,7 @@ const PREFERENCE_KEYS = [
   STORAGE_KEYS.cards,
   STORAGE_KEYS.folders,
   STORAGE_KEYS.shortcuts,
+  STORAGE_KEYS.openExcerptMenu,
 ]
 const DOCS_KEY = STORAGE_KEYS.documents
 const ACTIVE_KEY = STORAGE_KEYS.activeId
@@ -274,6 +276,14 @@ export function loadTheme(): ThemeMode {
 
 export function persistTheme(theme: ThemeMode): void {
   writeStoredValue(THEME_KEY, theme)
+}
+
+export function loadOpenExcerptMenu(): boolean {
+  return readStoredValue(STORAGE_KEYS.openExcerptMenu) !== 'false'
+}
+
+export function persistOpenExcerptMenu(enabled: boolean): void {
+  writeStoredValue(STORAGE_KEYS.openExcerptMenu, String(enabled))
 }
 
 /** 读取跨文稿的卡片使用记录。 */

@@ -26,6 +26,10 @@ assert.equal(formatCombo(insertCombo), '⌘K')
 assert.equal(formatCombo({ key: 'f', meta: true, shift: true, alt: false }), '⌘⇧F')
 assert.equal(formatCombo({ key: ',', meta: true, shift: false, alt: false }), '⌘,')
 assert.equal(formatCombo(null), '未设置')
+assert.equal(formatCombo({ key: 'backspace', meta: true, shift: false, alt: false }), '⌘⌫')
+assert.equal(formatCombo(DEFAULT_SHORTCUTS.toggleSurface), '⌘⇧I')
+assert.equal(matchesCombo(keyEvent('I', { meta: true, shift: true }), DEFAULT_SHORTCUTS.toggleSurface), true)
+assert.equal(matchesCombo(keyEvent('E', { meta: true, shift: true }), DEFAULT_SHORTCUTS.toggleSurface), false)
 
 // 组合键匹配要求修饰键完全一致。
 assert.equal(matchesCombo(keyEvent('k', { meta: true }), insertCombo), true)

@@ -88,6 +88,10 @@ export async function createExcerptFromSelection(): Promise<ExcerptResult> {
   }
 }
 
+function hasExcerptContent(card: MnCard): boolean {
+  return Boolean(card.excerpt.trim() || card.excerptHtml?.trim() || card.media?.length)
+}
+
 /**
  * 读取摘录对应的卡片。
  *
@@ -98,8 +102,9 @@ export async function loadExcerptCard(
   cardId: string,
   text: string,
   page?: number,
-): Promise<MnCard | null> {
+): Promise<{ card: MnCard; refreshed: boolean } | null> {
   const adapter = getAdapter()
+  let incomplete: MnCard | null = null
   for (let attempt = 0; attempt <= EXCERPT_RETRY_DELAYS.length; attempt += 1) {
     try {
       // 与「刷新卡片内容」共用同一套权威读卡接口，保证标题、文献名、引用键与媒体项一致。
@@ -107,8 +112,11 @@ export async function loadExcerptCard(
       if (card) {
         const normalized: MnCard =
           card.kind === 'note' ? { ...card, kind: 'excerpt' } : card
-        mergeCardDetails([normalized])
-        return normalized
+        if (hasExcerptContent(normalized)) {
+          mergeCardDetails([normalized])
+          return { card: normalized, refreshed: true }
+        }
+        incomplete = normalized
       }
     } catch {
       // 读卡失败时重试，全部失败后回落到原生直读或最小兜底。
@@ -119,19 +127,23 @@ export async function loadExcerptCard(
 
   try {
     const fallback = await loadCardDirect(cardId, true)
-    if (fallback) return fallback
+    if (fallback && hasExcerptContent(fallback)) return { card: fallback, refreshed: true }
+    incomplete ??= fallback
   } catch {
     // 原生直读也失败时走最小卡片兜底。
   }
 
-  if (!text) return null
+  if (!text) return incomplete ? { card: incomplete, refreshed: false } : null
   return {
-    id: cardId,
-    title: text.slice(0, 40),
-    excerpt: text,
-    comments: [],
-    tags: [],
-    kind: 'excerpt',
-    page,
+    refreshed: false,
+    card: {
+      id: cardId,
+      title: text.slice(0, 40),
+      excerpt: text,
+      comments: [],
+      tags: [],
+      kind: 'excerpt',
+      page,
+    },
   }
 }

@@ -41,6 +41,7 @@ export function useWriterShortcuts({
       if (isShortcutRecording()) return
       // 设置面板打开时，全局快捷键先让路。
       if (suspended) return
+      if (event.target instanceof Element && event.target.closest('dialog[open]')) return
 
       const shortcuts = getShortcuts()
       const actions: Record<ShortcutAction, () => void> = {

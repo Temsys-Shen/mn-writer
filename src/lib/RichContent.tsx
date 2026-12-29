@@ -1,5 +1,6 @@
 import DOMPurify from 'dompurify'
 import parse from 'html-react-parser'
+import { cardImageParserOptions } from '../components/CardImage'
 
 const ALLOWED_TAGS = [
   'div',
@@ -68,5 +69,5 @@ export function sanitizeCardHtml(html: string): string {
 export function RichContent({ html, className }: { html: string; className?: string }) {
   const clean = sanitizeCardHtml(html)
   if (!clean) return null
-  return <div className={className}>{parse(clean)}</div>
+  return <div className={className}>{parse(clean, cardImageParserOptions)}</div>
 }

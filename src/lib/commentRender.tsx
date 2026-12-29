@@ -1,6 +1,7 @@
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import parse from 'html-react-parser'
+import { cardImageParserOptions } from '../components/CardImage'
 import type { MnComment } from '../types'
 
 const SANITIZE_OPTIONS = {
@@ -66,5 +67,5 @@ export function renderCommentHtml(comment: MnComment): string {
 export function CommentBody({ comment, html }: { comment: MnComment; html?: string }) {
   const content = html ?? renderCommentHtml(comment)
   if (!content) return null
-  return <span className="mn-comment-body">{parse(content)}</span>
+  return <span className="mn-comment-body">{parse(content, cardImageParserOptions)}</span>
 }

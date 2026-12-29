@@ -81,6 +81,13 @@ export function dedupeBlocks(blocks: CardContentBlock[]): CardContentBlock[] {
       continue
     }
 
+    if (block.kind === 'html' && /<img\b/i.test(block.html)) {
+      if (!result.some((existing) => existing.kind === 'html' && existing.html === block.html)) {
+        result.push(block)
+      }
+      continue
+    }
+
     const key = normalizeKey(blockText(block))
     if (!key) continue
     const index = result.findIndex((existing) => {

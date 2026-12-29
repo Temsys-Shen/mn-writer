@@ -2,6 +2,7 @@ import { Node } from '@tiptap/core'
 import { ReactNodeViewRenderer } from '@tiptap/react'
 import type { MnCard } from '../types'
 import { CardNodeView } from './CardNodeView'
+import { createExcerptMenuPlugin } from './excerptMenu'
 
 export interface CardBlockAttrs {
   cardId: string
@@ -59,7 +60,18 @@ export const CardBlock = Node.create({
     ]
   },
 
+  addProseMirrorPlugins() {
+    return [createExcerptMenuPlugin()]
+  },
+
   addNodeView() {
-    return ReactNodeViewRenderer(CardNodeView)
+    return ReactNodeViewRenderer(CardNodeView, {
+      update: ({ oldNode, newNode, oldDecorations, newDecorations, updateProps }) => {
+        const wasOpen = oldDecorations.some((decoration) => decoration.spec.excerptMenu === true)
+        const isOpen = newDecorations.some((decoration) => decoration.spec.excerptMenu === true)
+        if (oldNode !== newNode || wasOpen !== isOpen) updateProps()
+        return true
+      },
+    })
   },
 })

@@ -1,0 +1,122 @@
+.mn-card-previewable-image {
+  cursor: zoom-in;
+}
+
+.mn-card-previewable-image:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.card-image-preview {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  box-sizing: border-box;
+  margin: 0;
+  padding: clamp(8px, 3vw, 28px);
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--sans);
+}
+
+.card-image-preview:not([open]) {
+  display: none;
+}
+
+.card-image-preview::backdrop {
+  background: rgba(13, 16, 14, 0.64);
+}
+
+.image-preview-frame {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(100%, 1180px);
+  height: 100%;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+}
+
+.image-preview-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 10px 6px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.image-preview-title {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.image-preview-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.image-preview-scale {
+  min-width: 48px;
+  padding: 6px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: 12px var(--mono);
+}
+
+.image-preview-scale:hover:not(:disabled) {
+  background: var(--surface-muted);
+}
+
+.image-preview-toolbar button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.image-preview-stage {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--surface-muted);
+}
+
+.image-preview-stage canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  user-select: none;
+}
+
+.image-preview-stage[data-ready='true'] canvas {
+  cursor: grab;
+}
+
+.image-preview-stage[data-holding='true'] canvas {
+  cursor: grabbing;
+}
+
+.image-preview-stage [role='status'] {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--ink-soft);
+  font-size: 13px;
+  pointer-events: none;
+}

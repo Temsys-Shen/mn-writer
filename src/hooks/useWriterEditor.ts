@@ -14,6 +14,7 @@ import { insertCardBlock } from '../editor/insertCard'
 import { canAcceptDrop, parseDrop } from '../editor/dropPayload'
 import { refreshCardInEditor } from '../editor/refreshCard'
 import { countInsertedCards } from '../lib/inserted'
+import { loadOpenExcerptMenu } from '../lib/storage'
 import { getAdapter } from '../mn'
 import { loadCardDirect } from '../mn/cards'
 import { createExcerptFromSelection, loadExcerptCard } from '../mn/excerpts'
@@ -122,14 +123,17 @@ export function useWriterEditor({
         errorRef.current(excerpt.reason ?? '摘录创建失败')
         return
       }
-      const card = await loadExcerptCard(excerpt.cardId, excerpt.text ?? '')
+      const result = await loadExcerptCard(excerpt.cardId, excerpt.text ?? '')
       finishPending()
-      if (!card) {
+      if (!result) {
         errorRef.current('摘录已创建，但读不到卡片内容')
         return
       }
-      if (!insertCardBlock(current, card, position)) return
-      excerptRef.current(card)
+      if (current.isDestroyed) return
+      const inserted = insertCardBlock(current, result.card, position, {
+        openExcerptMenu: result.refreshed && loadOpenExcerptMenu(),
+      })
+      if (inserted) excerptRef.current(result.card)
     } catch (error) {
       pendingRef.current?.(null)
       errorRef.current(error instanceof Error ? error.message : String(error))

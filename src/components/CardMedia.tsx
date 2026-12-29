@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { mediaKey } from '../mn/media'
 import type { MnMedia } from '../types'
+import { CardImage } from './CardImage'
 
 interface CardMediaProps {
   noteId: string
@@ -22,7 +23,7 @@ export function CardMedia({ noteId, media, urls, pending }: CardMediaProps) {
         return (
           <figure className="mn-card-media-item" key={key}>
             {!failed ? (
-              <img
+              <CardImage
                 className="mn-card-media-image"
                 src={url}
                 alt={item.alt}

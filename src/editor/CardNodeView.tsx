@@ -12,8 +12,9 @@ import {
   Trash2,
   Type,
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent } from 'react'
 import { replaceCardWithCitation, replaceCardWithText } from './cardToText'
+import { clearExcerptMenu } from './excerptMenu'
 import { getCardViewMode, subscribeCardView } from '../lib/cardView'
 import { CARD_KIND_LABEL, cardSummary } from '../lib/cardSummary'
 import {
@@ -54,6 +55,7 @@ function mediaOf(block: CardContentBlock): MnMedia | null {
 
 export function CardNodeView({
   node,
+  decorations,
   selected,
   deleteNode,
   updateAttributes,
@@ -62,11 +64,18 @@ export function CardNodeView({
 }: NodeViewProps) {
   const card = node.attrs.snapshot as MnCard | null
   const viewMode = useSyncExternalStore(subscribeCardView, getCardViewMode, getCardViewMode)
-  const [menuOpen, setMenuOpen] = useState(false)
+  const [manualMenuOpen, setManualMenuOpen] = useState(false)
+  const excerptMenuOpen = decorations.some((decoration) => decoration.spec.excerptMenu === true)
+  const menuOpen = manualMenuOpen || excerptMenuOpen
+  const closeMenu = useCallback(() => {
+    setManualMenuOpen(false)
+    if (excerptMenuOpen) clearExcerptMenu(editor, getPos())
+  }, [editor, excerptMenuOpen, getPos])
   const [expanded, setExpanded] = useState(false)
   const [excerptExpanded, setExcerptExpanded] = useState(false)
   const [seenMode, setSeenMode] = useState(viewMode)
   const rootRef = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
 
   const blocks = useMemo(() => (card ? cardContentBlocks(card) : []), [card])
   const media = useMemo(
@@ -86,11 +95,19 @@ export function CardNodeView({
   useEffect(() => {
     if (!menuOpen) return
     const close = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setMenuOpen(false)
+      if (!rootRef.current?.contains(event.target as Node)) closeMenu()
     }
     document.addEventListener('pointerdown', close)
     return () => document.removeEventListener('pointerdown', close)
-  }, [menuOpen])
+  }, [closeMenu, menuOpen])
+
+  useEffect(() => {
+    if (!excerptMenuOpen) return
+    const frame = window.requestAnimationFrame(() => {
+      menuRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [excerptMenuOpen])
 
   if (!card) {
     return (
@@ -113,7 +130,8 @@ export function CardNodeView({
     (block): block is CardContentBlock & { source: 'comment' } =>
       isTextBlock(block) &&
       block.source === 'comment' &&
-      compareTextKey(blockPlainText(block)) !== titleKey,
+      (compareTextKey(blockPlainText(block)) !== titleKey ||
+        (block.kind === 'html' && /<img\b/i.test(block.html))),
   )
   const excerptText = excerptBlock ? blockPlainText(excerptBlock) : ''
   // 正文里已经画出的图片不再重复排列一遍。
@@ -146,23 +164,23 @@ export function CardNodeView({
   const copyCitation = async () => {
     const ok = await copyPlainText(citationOf(card))
     showToast(ok ? '引用已复制' : '复制失败，请检查剪贴板权限')
-    setMenuOpen(false)
+    closeMenu()
   }
 
   const focusCard = () => {
     if (getAdapter().kind === 'mock') {
       showToast('演示数据无法定位')
-      setMenuOpen(false)
+      closeMenu()
       return
     }
     getAdapter().focusCard(card.id)
-    setMenuOpen(false)
+    closeMenu()
   }
 
   /** 双击卡片定位到 MarginNote。按钮与菜单区域不触发定位。 */
   const handleDoubleClick = (event: MouseEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement
-    if (target.closest('button') || target.closest('.mn-card-menu')) return
+    if (target.closest('button, img, .mn-card-menu')) return
     const selection = window.getSelection()
     if (selection && !selection.isCollapsed && selection.toString().trim()) return
     event.preventDefault()
@@ -173,19 +191,19 @@ export function CardNodeView({
     const [next] = await getAdapter().getCards([card.id])
     if (!next) {
       showToast('刷新失败，请稍后重试')
-      setMenuOpen(false)
+      closeMenu()
       return
     }
     clearFailedMedia(next.id)
     mergeCardDetails([next])
     updateAttributes({ snapshot: next, cardId: next.id })
     showToast('卡片内容已更新')
-    setMenuOpen(false)
+    closeMenu()
   }
 
   /** 把卡片替换为正文段落，来源信息与引用关系一并移除。 */
   const convertToText = () => {
-    setMenuOpen(false)
+    closeMenu()
     if (!cardPlainText(card).trim() && media.length > 0) {
       showToast('卡片内容只有图片，无法转为文本')
       return
@@ -209,7 +227,7 @@ export function CardNodeView({
 
   /** 把卡片替换为正文段落，并在末尾留下 Pandoc 引用。 */
   const convertToCitation = () => {
-    setMenuOpen(false)
+    closeMenu()
     if (!card.citationKey) {
       showToast('该卡片没有引用键，无法转为引用')
       return
@@ -256,7 +274,7 @@ export function CardNodeView({
       <button
         type="button"
         className="mn-icon-button"
-        onClick={() => setMenuOpen((value) => !value)}
+        onClick={() => (menuOpen ? closeMenu() : setManualMenuOpen(true))}
         title="更多操作"
         aria-label="更多操作"
         aria-expanded={menuOpen}
@@ -264,7 +282,7 @@ export function CardNodeView({
         <MoreHorizontal size={16} strokeWidth={1.8} />
       </button>
       {menuOpen && (
-        <div className="mn-card-menu" role="menu">
+        <div ref={menuRef} className="mn-card-menu" role="menu">
           <button type="button" role="menuitem" onClick={focusCard}>
             <ExternalLink size={14} /> 在 MarginNote 中定位
           </button>
@@ -276,7 +294,7 @@ export function CardNodeView({
             role="menuitem"
             onClick={() => {
               openRelatedCards(card)
-              setMenuOpen(false)
+              closeMenu()
             }}
           >
             <Network size={14} /> 相关卡片
@@ -293,7 +311,15 @@ export function CardNodeView({
             <Copy size={14} /> 复制引用
           </button>
           <div className="mn-card-menu-sep" />
-          <button type="button" role="menuitem" className="is-danger" onClick={() => deleteNode()}>
+          <button
+            type="button"
+            role="menuitem"
+            className="is-danger"
+            onClick={() => {
+              closeMenu()
+              deleteNode()
+            }}
+          >
             <Trash2 size={14} /> 从正文移除
           </button>
         </div>

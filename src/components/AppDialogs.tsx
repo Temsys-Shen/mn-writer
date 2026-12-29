@@ -91,12 +91,9 @@ export function AppDialogs({
 
       <StatsPanel open={statsOpen} stats={stats} onClose={onCloseStats} />
 
-      <SettingsPanel
-        open={settingsOpen}
-        theme={theme}
-        onThemeChange={onThemeChange}
-        onClose={onCloseSettings}
-      />
+      {settingsOpen && (
+        <SettingsPanel theme={theme} onThemeChange={onThemeChange} onClose={onCloseSettings} />
+      )}
 
       <RelatedCardsDialog
         card={relatedCard}
