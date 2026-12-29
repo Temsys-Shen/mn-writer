@@ -18,7 +18,7 @@ import { useState } from 'react'
 import { cardSummary, sameText } from '../lib/cardSummary'
 import type { CardFeedbackValue } from '../lib/cardFeedback'
 import { resolveUsageHint, type KnowledgeStore } from '../lib/knowledge'
-import { relevanceFieldLabel, type RelevanceHit } from '../lib/relevance'
+import type { RelevanceHit } from '../lib/relevance'
 import type { MnCard } from '../types'
 import { CardHeading } from './CardHeading'
 import { HighlightedText } from './HighlightedText'
@@ -107,16 +107,6 @@ export function EvidenceStrip({
                   <span className="evidence-item-meta">
                     {summary.source && <span>{summary.source}</span>}
                     {hit.card.citationKey && <span>@{hit.card.citationKey}</span>}
-                    {hit.cited && <span className="evidence-item-cited">引用来源</span>}
-                    {hit.fields.length > 0 && (
-                      <span className="evidence-item-fields">
-                        {hit.fields.slice(0, 2).map((field) => (
-                          <span className="evidence-field" key={field}>
-                            {relevanceFieldLabel(field)}命中
-                          </span>
-                        ))}
-                      </span>
-                    )}
                     {hit.via && (
                       <span
                         className="evidence-item-via"
@@ -130,8 +120,6 @@ export function EvidenceStrip({
                         {hint.text}
                       </span>
                     )}
-                    {mark === 1 && <span className="evidence-item-mark">标记为有用</span>}
-                    {mark === -1 && <span className="evidence-item-mark">标记为没用</span>}
                   </span>
                 </div>
                 <div className="evidence-item-actions">

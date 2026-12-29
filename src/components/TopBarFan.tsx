@@ -15,19 +15,15 @@ import {
   Focus,
   GalleryVerticalEnd,
   ListCollapse,
-  Monitor,
-  Moon,
   MoreHorizontal,
   RefreshCw,
+  Settings,
   Share,
-  Sun,
   Upload,
 } from 'lucide-react'
 import type { CardViewMode } from '../lib/cardView'
-import type { ThemeMode } from '../lib/storage'
 
 interface TopBarFanProps {
-  theme: ThemeMode
   cardView: CardViewMode
   hasCards: boolean
   refreshing: boolean
@@ -36,27 +32,13 @@ interface TopBarFanProps {
   onInsertCard: () => void
   onRefreshCards: () => void
   onToggleCardView: () => void
-  onThemeChange: (theme: ThemeMode) => void
+  onOpenSettings: () => void
   onToggleFocus: () => void
   onToggleSurface: () => void
   onCopyMarkdown: () => void
   onDownloadMarkdown: () => void
   onDownloadJson: () => void
   onImportJson: (file: File) => void
-}
-
-const THEME_NEXT: Record<ThemeMode, ThemeMode> = {
-  light: 'dark',
-  dark: 'system',
-  system: 'light',
-}
-
-const THEME_ICON = { light: Sun, dark: Moon, system: Monitor }
-
-const THEME_LABEL: Record<ThemeMode, string> = {
-  light: '浅色',
-  dark: '深色',
-  system: '跟随系统',
 }
 
 interface FanItem {
@@ -70,7 +52,6 @@ interface FanItem {
 }
 
 export function TopBarFan({
-  theme,
   cardView,
   hasCards,
   refreshing,
@@ -78,7 +59,7 @@ export function TopBarFan({
   onInsertCard,
   onRefreshCards,
   onToggleCardView,
-  onThemeChange,
+  onOpenSettings,
   onToggleFocus,
   onToggleSurface,
   onCopyMarkdown,
@@ -147,14 +128,11 @@ export function TopBarFan({
   }
   items.push(
     {
-      key: 'theme',
-      label: `主题：${THEME_LABEL[theme]}，点击切换`,
-      short: '主题',
-      icon: (() => {
-        const ThemeIcon = THEME_ICON[theme]
-        return <ThemeIcon size={16} strokeWidth={1.8} />
-      })(),
-      onSelect: () => onThemeChange(THEME_NEXT[theme]),
+      key: 'settings',
+      label: '设置',
+      short: '设置',
+      icon: <Settings size={16} strokeWidth={1.8} />,
+      onSelect: onOpenSettings,
     },
     {
       key: 'focus',

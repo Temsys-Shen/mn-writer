@@ -12,7 +12,9 @@ import { useEffect, useRef } from 'react'
 import { takeDraggedCard } from '../editor/dragCard'
 import { insertCardBlock } from '../editor/insertCard'
 import { canAcceptDrop, parseDrop } from '../editor/dropPayload'
+import { refreshCardInEditor } from '../editor/refreshCard'
 import { countInsertedCards } from '../lib/inserted'
+import { getAdapter } from '../mn'
 import { loadCardDirect } from '../mn/cards'
 import { createExcerptFromSelection, loadExcerptCard } from '../mn/excerpts'
 import type { MnCard } from '../types'
@@ -87,7 +89,8 @@ export function useWriterEditor({
     if (!payload) return
     try {
       if (payload.kind === 'card') {
-        const card = await loadCardDirect(payload.cardId)
+        const [fresh] = await getAdapter().getCards([payload.cardId])
+        const card = fresh ?? (await loadCardDirect(payload.cardId))
         if (!card) {
           errorRef.current('找不到这张卡片')
           return
@@ -161,12 +164,13 @@ export function useWriterEditor({
           const coords = view.posAtCoords({ left: event.clientX, top: event.clientY })
           const position = coords?.pos ?? view.state.doc.content.size
 
-          // 侧栏卡片走内存里的记录。
+          // 侧栏卡片走内存里的记录立刻插入，同时后台按权威接口刷新一次。
           const dragged = takeDraggedCard()
           if (dragged) {
             if (!insertCardBlock(current, dragged, position)) return false
             const count = countInsertedCards(current.getJSON()).get(dragged.id) ?? 1
             dropRef.current(dragged, count)
+            void refreshCardInEditor(current, dragged.id)
             event.preventDefault()
             return true
           }

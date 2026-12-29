@@ -6,8 +6,6 @@ interface OutlinePanelProps {
   coverage: Map<string, number>
   /** 键为节标识，值为该节缺少证据的断言数量。 */
   claimCounts: Map<string, number>
-  /** 缺少证据的断言总数。 */
-  claimTotal: number
   onSelect: (item: OutlineItem) => void
 }
 
@@ -24,7 +22,6 @@ export function OutlinePanel({
   outline,
   coverage,
   claimCounts,
-  claimTotal,
   onSelect,
 }: OutlinePanelProps) {
   if (outline.length === 0) {
@@ -37,17 +34,8 @@ export function OutlinePanel({
     )
   }
 
-  const emptyCount = outline.filter((item) => (coverage.get(item.id) ?? 0) === 0).length
-
   return (
     <div className="sidebar-panel outline-panel">
-      {(emptyCount > 0 || claimTotal > 0) && (
-        <p className="outline-summary">
-          {emptyCount > 0 && <span>{emptyCount} 节还没有引用卡片</span>}
-          {emptyCount > 0 && claimTotal > 0 && <span className="outline-summary-sep">·</span>}
-          {claimTotal > 0 && <span>{claimTotal} 处断言还没有证据</span>}
-        </p>
-      )}
       <nav className="outline-list" aria-label="文稿大纲">
         {outline.map((item) => {
           const cards = coverage.get(item.id) ?? 0

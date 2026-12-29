@@ -7,6 +7,8 @@
 
 import type { Editor } from '@tiptap/core'
 import { useCallback, useState } from 'react'
+import { mergeCardDetails } from '../mn/cardStore'
+import { clearFailedMedia } from '../mn/media'
 import type { MnAdapter } from '../types'
 
 interface CardRefreshOptions {
@@ -50,6 +52,8 @@ export function useCardRefresh({
     try {
       const ids = [...new Set(positions.map((item) => item.cardId))]
       const cards = await adapter.getCards(ids)
+      for (const card of cards) clearFailedMedia(card.id)
+      mergeCardDetails(cards)
       const byId = new Map(cards.map((card) => [card.id, card]))
       const failed = ids.filter((id) => !byId.has(id))
 

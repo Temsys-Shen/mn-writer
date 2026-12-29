@@ -96,41 +96,35 @@ export function TagPicker({ anchor, current, available, onToggle, onClose }: Tag
       />
 
       {candidates.length > 0 && (
-        <>
-          <span className="tag-picker-label">已有标签</span>
-          <div className="tag-picker-candidates">
-            {candidates.map((tag) => (
-              <button
-                key={tag}
-                type="button"
-                className="tag-picker-chip"
-                onClick={() => onToggle(tag)}
-              >
-                {tag}
-              </button>
-            ))}
-          </div>
-        </>
+        <div className="tag-picker-candidates">
+          {candidates.map((tag) => (
+            <button
+              key={tag}
+              type="button"
+              className="tag-picker-chip"
+              onClick={() => onToggle(tag)}
+            >
+              {tag}
+            </button>
+          ))}
+        </div>
       )}
 
       {current.length > 0 && (
-        <>
-          <span className="tag-picker-label">本篇已有</span>
-          <div className="tag-picker-candidates">
-            {current.map((tag) => (
-              <button
-                key={tag}
-                type="button"
-                className="tag-picker-chip is-current"
-                onClick={() => onToggle(tag)}
-                title={`点击移除标签「${tag}」`}
-              >
-                {tag}
-                <X size={10} strokeWidth={2.4} />
-              </button>
-            ))}
-          </div>
-        </>
+        <div className="tag-picker-candidates">
+          {current.map((tag) => (
+            <button
+              key={tag}
+              type="button"
+              className="tag-picker-chip is-current"
+              onClick={() => onToggle(tag)}
+              title={`点击移除标签「${tag}」`}
+            >
+              {tag}
+              <X size={10} strokeWidth={2.4} />
+            </button>
+          ))}
+        </div>
       )}
     </div>
   )

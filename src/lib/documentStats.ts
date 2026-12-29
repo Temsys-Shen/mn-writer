@@ -13,10 +13,6 @@ export interface DocumentStats {
   foreignWords: number
   /** 段落数。 */
   paragraphs: number
-  /** 行数，按每行约 38 个字符估算。 */
-  lines: number
-  /** 页数，按每页约 36 行估算。 */
-  pages: number
   /** 插入的卡片数量。 */
   cards: number
   /** 脚注数量。 */
@@ -29,9 +25,6 @@ export interface DocumentStats {
 
 const CJK_GLOBAL = /[㐀-䶿一-鿿豈-﫿぀-ヿ가-힯]/g
 const WORD_LIKE = /[A-Za-z0-9À-ɏЀ-ӿ]+(?:['’-][A-Za-z0-9À-ɏЀ-ӿ]+)*/g
-
-const CHARS_PER_LINE = 38
-const LINES_PER_PAGE = 36
 
 interface TextCount {
   characters: number
@@ -126,7 +119,6 @@ export function collectDocumentStats(doc: JSONContent): DocumentStats {
   walk(doc)
 
   const words = cjkCharacters + foreignWords
-  const lines = Math.max(1, Math.ceil(charactersWithSpaces / CHARS_PER_LINE))
 
   return {
     words,
@@ -135,8 +127,6 @@ export function collectDocumentStats(doc: JSONContent): DocumentStats {
     cjkCharacters,
     foreignWords,
     paragraphs,
-    lines,
-    pages: Math.max(1, Math.ceil(lines / LINES_PER_PAGE)),
     cards,
     footnotes,
     tables,

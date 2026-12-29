@@ -70,28 +70,66 @@ export async function loadTree(topicId: string): Promise<{ nodes: MindNode[]; tr
   return { nodes, truncated }
 }
 
+const CITEKEY_CACHE_TTL = 30_000
+const DOCUMENTS_CACHE_TTL = 60_000
+
+let citekeysCache: { value: Record<string, string>; readAt: number } | null = null
+let citekeysInflight: Promise<Record<string, string>> | null = null
+
+const documentsCache = new Map<string, { items: DocumentItem[]; readAt: number }>()
+const documentsInflight = new Map<string, Promise<DocumentItem[]>>()
+
 export async function loadCitationKeys(): Promise<Record<string, string>> {
   if (!nativeBridgeAvailable()) return {}
-  const values: Record<string, string> = {}
-  try {
-    const result = await callNative<{ values?: Record<string, string> }>('citekey:list')
-    Object.assign(values, result?.values ?? {})
-  } catch {
-    // 读不到共享缓存时只用 Zotero 索引。
+  if (citekeysCache && Date.now() - citekeysCache.readAt < CITEKEY_CACHE_TTL) {
+    return citekeysCache.value
   }
-  const index = await loadCitekeyIndex()
-  return { ...values, ...index }
+  if (citekeysInflight) return citekeysInflight
+
+  citekeysInflight = (async () => {
+    const values: Record<string, string> = {}
+    try {
+      const result = await callNative<{ values?: Record<string, string> }>('citekey:list')
+      Object.assign(values, result?.values ?? {})
+    } catch {
+      // 读不到共享缓存时只用 Zotero 索引。
+    }
+    const index = await loadCitekeyIndex()
+    const merged = { ...values, ...index }
+    citekeysCache = { value: merged, readAt: Date.now() }
+    return merged
+  })().finally(() => {
+    citekeysInflight = null
+  })
+
+  return citekeysInflight
 }
 
 async function loadDocuments(topicId: string): Promise<DocumentItem[]> {
-  try {
-    const result = await callBridge<DocumentList>(
-      `/study-sets/${encodeURIComponent(topicId)}/documents`,
-    )
-    return result.items ?? []
-  } catch {
-    return []
+  const cached = documentsCache.get(topicId)
+  if (cached && Date.now() - cached.readAt < DOCUMENTS_CACHE_TTL) {
+    return cached.items
   }
+  const inflight = documentsInflight.get(topicId)
+  if (inflight) return inflight
+
+  const task = (async () => {
+    try {
+      const result = await callBridge<DocumentList>(
+        `/study-sets/${encodeURIComponent(topicId)}/documents`,
+      )
+      const items = result.items ?? []
+      documentsCache.set(topicId, { items, readAt: Date.now() })
+      return items
+    } catch {
+      return cached?.items ?? []
+    }
+  })().finally(() => {
+    documentsInflight.delete(topicId)
+  })
+
+  documentsInflight.set(topicId, task)
+  return task
 }
 
 async function batchGet(noteIds: string[], batchSize: number): Promise<NoteItem[]> {

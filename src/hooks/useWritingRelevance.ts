@@ -1,33 +1,23 @@
 /**
  * 写作相关度。
  *
- * 以当前写作上下文为查询，给出学习集里的相关卡片，
+ * 以当前写作上下文为查询，读取页面内增量 BM25F 索引给出学习集里的相关卡片。
  */
 
 import type { Editor } from '@tiptap/core'
-import { useMemo } from 'react'
-import {
-  buildAssociationIndex,
-  findAssociations,
-  type AssociationHit,
-  type AssociationIndex,
-} from '../lib/associations'
+import { useEffect, useMemo, useSyncExternalStore } from 'react'
+import { findAssociations, type AssociationHit } from '../lib/associations'
 import type { CardFeedbackValue } from '../lib/cardFeedback'
 import type { CitationIndex } from '../lib/citationIndex'
-import {
-  buildConceptIndex,
-  findConceptBridges,
-  MIN_DIRECT_HITS,
-  searchConceptCards,
-  type ConceptIndex,
-} from '../lib/conceptExpansion'
 import type { WritingContext } from '../lib/context'
+import { searchRelevantCards, type RelevanceHit } from '../lib/relevance'
 import {
-  buildRelevanceIndex,
-  searchRelevantCards,
-  type RelevanceHit,
-  type RelevanceIndex,
-} from '../lib/relevance'
+  candidateIdsForTerms,
+  getRelevanceSnapshot,
+  subscribeRelevance,
+  syncRelevanceCards,
+} from '../lib/relevanceStore'
+import { tokenize } from '../lib/tokenize'
 import type { MnCard } from '../types'
 import { useWritingContext } from './useWritingContext'
 
@@ -39,6 +29,8 @@ export interface WritingRelevance {
 
 export interface WritingRelevanceOptions {
   limit?: number
+  /** 当前学习集标识。 */
+  topicId?: string | null
   /** 作者对检索结果的判断。 */
   feedback?: Map<string, CardFeedbackValue>
   /** 卡片在历次写作中的使用次数。 */
@@ -46,23 +38,6 @@ export interface WritingRelevanceOptions {
   /** 正文里的引用与学习集卡片的对应关系。 */
   citationIndex?: CitationIndex
 }
-
-/** 没有上下文时使用的空索引。引用稳定，不会触发重算。 */
-const EMPTY_RELEVANCE_INDEX: RelevanceIndex = {
-  profiles: new Map(),
-  idf: new Map(),
-  docCount: 0,
-}
-
-const EMPTY_CONCEPT_INDEX: ConceptIndex = {
-  profiles: new Map(),
-  idf: new Map(),
-  frequency: new Map(),
-  prominent: new Set(),
-  docCount: 0,
-}
-
-const EMPTY_ASSOCIATION_INDEX: AssociationIndex = { cards: [], terms: new Map() }
 
 export function useWritingRelevance(
   editor: Editor | null,
@@ -75,60 +50,55 @@ export function useWritingRelevance(
   const feedback = options.feedback
   const usage = options.usage
   const citationIndex = options.citationIndex
-  /**
-   * 三份索引只在有写作上下文时构建。
-   *
-   * 上下文为空时光标不在正文里，检索结果无人查看，
-   * 而三份索引都要遍历全部卡片，在主线程上是纯开销。
-   */
-  const active = context !== null
-  const index = useMemo(
-    () => (active ? buildRelevanceIndex(cards) : EMPTY_RELEVANCE_INDEX),
-    [active, cards],
+  const topicId = options.topicId ?? null
+
+  const store = useSyncExternalStore(
+    subscribeRelevance,
+    getRelevanceSnapshot,
+    getRelevanceSnapshot,
   )
-  const conceptIndex = useMemo(
-    () => (active ? buildConceptIndex(cards) : EMPTY_CONCEPT_INDEX),
-    [active, cards],
-  )
-  const catalog = useMemo(
-    () => (active ? buildAssociationIndex(cards) : EMPTY_ASSOCIATION_INDEX),
-    [active, cards],
-  )
+
+  useEffect(() => {
+    syncRelevanceCards(topicId, cards)
+  }, [cards, topicId])
 
   const hits = useMemo(() => {
     if (!context) return []
     const text = context.paragraph || context.previous
     if (!text.trim()) return []
+    const query = {
+      text,
+      heading: context.heading,
+      previous: context.previous,
+    }
+    const terms = tokenize(text)
+    for (const term of tokenize(context.heading ?? '')) terms.push(term)
+    for (const term of tokenize(context.previous ?? '')) terms.push(term)
+    const candidateIds = candidateIdsForTerms(store, terms)
+
     // 当前段落里写下的引用，其来源卡片排在最前。
     const citedIds = new Set<string>()
     for (const entry of citationIndex?.entries ?? []) {
       if (entry.from < context.pos || entry.from >= context.end) continue
       for (const card of entry.cards) citedIds.add(card.id)
     }
-    const direct = searchRelevantCards(
-      index,
-      { text, heading: context.heading, previous: context.previous },
-      { excludeIds: insertedIds, limit, feedback, usage, citedIds },
-    )
-    // 字面命中不足时补问一次概念扩展，让措辞不同的材料也能浮现。
-    if (direct.length >= MIN_DIRECT_HITS) return direct
-    const bridges = findConceptBridges(conceptIndex, {
-      text,
-      heading: context.heading,
-      previous: context.previous,
+    return searchRelevantCards(store.index, query, {
+      excludeIds: insertedIds,
+      candidateIds,
+      limit,
+      feedback,
+      usage,
+      citedIds,
     })
-    const excludeIds = new Set([...insertedIds, ...direct.map((hit) => hit.card.id)])
-    const concepts = searchConceptCards(conceptIndex, bridges, { excludeIds, feedback, usage })
-    return [...direct, ...concepts].slice(0, limit)
-  }, [citationIndex, conceptIndex, context, feedback, index, insertedIds, limit, usage])
+  }, [citationIndex, context, feedback, insertedIds, limit, store, usage])
 
   const associations = useMemo(() => {
     if (!context) return []
-    return findAssociations(catalog, hits, {
+    return findAssociations(store.relations, hits, {
       excludeIds: insertedIds,
       feedback,
     })
-  }, [catalog, context, feedback, hits, insertedIds])
+  }, [context, feedback, hits, insertedIds, store.relations])
 
   return { context, hits, associations }
 }

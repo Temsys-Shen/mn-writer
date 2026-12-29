@@ -15,6 +15,7 @@ import {
   onModeChange,
   readEmbedState,
   type SurfaceMode,
+  type SurfaceResult,
 } from '../mn/embed'
 
 export interface SurfaceControl {
@@ -27,12 +28,38 @@ export interface SurfaceControl {
 }
 
 /**
+ * 形态切换失败的原因。
+ *
+ * 原生层给的是代号，界面这边翻成人话。
+ * 脑图区不存在是最常见的一种，其余情况都说明宿主没能开出视图。
+ */
+function surfaceFailureText(result: SurfaceResult): string {
+  switch (result.reason) {
+    case 'context':
+      return '找不到当前学习集'
+    case 'map':
+      return '当前没有脑图区域'
+    case 'html':
+      return '嵌入页面缺失'
+    case 'attach':
+      return '视图没能挂到脑图区'
+    case 'load':
+      return '嵌入页面没能载入'
+    default:
+      return '切换失败'
+  }
+}
+
+/**
  * 界面形态的接入。
  *
  * `beforeSwitch` 在切换之前执行。切换会打开另一份页面，
  * 那份页面从存储读数据，因此切换前要先把本侧没写盘的内容写盘。
  */
-export function useSurface(beforeSwitch?: () => void | Promise<void>): SurfaceControl {
+export function useSurface(
+  beforeSwitch?: () => void | Promise<void>,
+  onFailure?: (message: string) => void,
+): SurfaceControl {
   const [mode, setMode] = useState<SurfaceMode>(() => currentSurfaceMode())
   const [ready, setReady] = useState(() => surfaceResolved())
   const readyRef = useRef(ready)
@@ -125,14 +152,14 @@ export function useSurface(beforeSwitch?: () => void | Promise<void>): SurfaceCo
   const toggle = useCallback(() => {
     // 另一份页面启动时从存储读数据，
     // 本侧没写盘的内容会丢，因此等写盘结束再切换。
-    void Promise.resolve(beforeSwitch?.()).then(() => {
-      if (currentSurfaceMode() === 'embedded') {
-        void exitEmbedded()
-        return
-      }
-      void enterEmbedded()
+    void Promise.resolve(beforeSwitch?.()).then(async () => {
+      const result =
+        currentSurfaceMode() === 'embedded' ? await exitEmbedded() : await enterEmbedded()
+      // 切换失败时把原因说出来。
+      // 静默失败会让人以为快捷键坏了，其实只是脑图区不在。
+      if (!result.ok) onFailure?.(surfaceFailureText(result))
     })
-  }, [beforeSwitch])
+  }, [beforeSwitch, onFailure])
 
   return { mode, ready, available, toggle }
 }

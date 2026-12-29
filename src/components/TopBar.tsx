@@ -10,15 +10,15 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
+  Settings,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { CardViewMode } from '../lib/cardView'
 import { collectDocumentStats } from '../lib/documentStats'
-import type { ThemeMode } from '../lib/storage'
+import { formatCombo, getShortcut, subscribeShortcuts } from '../lib/shortcuts'
 import { ExportMenu } from './TopBarExportMenu'
 import { TopBarFan } from './TopBarFan'
 import { TopBarMoreMenu } from './TopBarMoreMenu'
-import { ThemeMenu } from './TopBarThemeMenu'
 
 interface TopBarProps {
   title: string
@@ -27,7 +27,6 @@ interface TopBarProps {
   hasDocument: boolean
   saveState: 'saved' | 'saving' | 'idle' | 'error'
   editor: Editor | null
-  theme: ThemeMode
   cardView: CardViewMode
   hasCards: boolean
   sidebarOpen: boolean
@@ -35,7 +34,7 @@ interface TopBarProps {
   onOpenPicker: () => void
   onToggleFocus: () => void
   onToggleCardView: () => void
-  onThemeChange: (theme: ThemeMode) => void
+  onOpenSettings: () => void
   onCopyMarkdown: () => void
   onDownloadMarkdown: () => void
   onDownloadJson: () => void
@@ -53,8 +52,24 @@ interface TopBarProps {
   compact?: boolean
 }
 
-const INSERT_SHORTCUT = navigator.userAgent.includes('Mac') ? '⌘K' : 'Ctrl+K'
-const FOCUS_SHORTCUT = navigator.userAgent.includes('Mac') ? '⌘⇧F' : 'Ctrl+Shift+F'
+/** 快捷键提示随设置面板里的绑定一起变。 */
+function useShortcutHints(): { insert: string; focus: string } {
+  const [hints, setHints] = useState(() => ({
+    insert: formatCombo(getShortcut('insertCard')),
+    focus: formatCombo(getShortcut('focusMode')),
+  }))
+  useEffect(
+    () =>
+      subscribeShortcuts(() => {
+        setHints({
+          insert: formatCombo(getShortcut('insertCard')),
+          focus: formatCombo(getShortcut('focusMode')),
+        })
+      }),
+    [],
+  )
+  return hints
+}
 
 export function TopBar({
   title,
@@ -62,7 +77,6 @@ export function TopBar({
   hasDocument,
   saveState,
   editor,
-  theme,
   cardView,
   hasCards,
   sidebarOpen,
@@ -70,7 +84,7 @@ export function TopBar({
   onOpenPicker,
   onToggleFocus,
   onToggleCardView,
-  onThemeChange,
+  onOpenSettings,
   onCopyMarkdown,
   onDownloadMarkdown,
   onDownloadJson,
@@ -82,8 +96,8 @@ export function TopBar({
   compact = false,
 }: TopBarProps) {
   const [exportOpen, setExportOpen] = useState(false)
-  const [themeOpen, setThemeOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
+  const shortcuts = useShortcutHints()
   const moreRef = useRef<HTMLDivElement>(null)
   const wordCount =
     useEditorState({
@@ -157,7 +171,6 @@ export function TopBar({
 
       {compact ? (
         <TopBarFan
-          theme={theme}
           cardView={cardView}
           hasCards={hasCards}
           refreshing={refreshing}
@@ -165,7 +178,7 @@ export function TopBar({
           onInsertCard={onOpenPicker}
           onRefreshCards={onRefreshCards}
           onToggleCardView={onToggleCardView}
-          onThemeChange={onThemeChange}
+          onOpenSettings={onOpenSettings}
           onToggleFocus={onToggleFocus}
           onToggleSurface={surface.toggle}
           onCopyMarkdown={onCopyMarkdown}
@@ -180,7 +193,7 @@ export function TopBar({
             className="mn-button is-primary"
             onClick={onOpenPicker}
             aria-label="插入卡片"
-            title={`插入卡片（${INSERT_SHORTCUT}）`}
+            title={`插入卡片（${shortcuts.insert}）`}
           >
             <CopyPlus size={16} strokeWidth={2} />
             <span className="btn-label">插入卡片</span>
@@ -214,15 +227,15 @@ export function TopBar({
                 )}
               </button>
             )}
-            <ThemeMenu
-              theme={theme}
-              open={themeOpen}
-              onToggle={() => setThemeOpen((value) => !value)}
-              onChange={(next) => {
-                onThemeChange(next)
-                setThemeOpen(false)
-              }}
-            />
+            <button
+              type="button"
+              className="mn-icon-button topbar-icon"
+              onClick={onOpenSettings}
+              title="设置"
+              aria-label="设置"
+            >
+              <Settings size={17} strokeWidth={1.8} />
+            </button>
             {surface.available && (
               <button
                 type="button"
@@ -243,7 +256,7 @@ export function TopBar({
               type="button"
               className="mn-icon-button topbar-icon"
               onClick={onToggleFocus}
-              title={`进入专注（${FOCUS_SHORTCUT}）`}
+              title={`进入专注（${shortcuts.focus}）`}
               aria-label="进入专注"
             >
               <Focus size={17} strokeWidth={1.8} />
@@ -280,15 +293,14 @@ export function TopBar({
             {moreOpen && (
               <div className="export-menu topbar-more-menu" role="menu">
                 <TopBarMoreMenu
-                  theme={theme}
                   cardView={cardView}
                   hasCards={hasCards}
                   onToggleCardView={() => {
                     onToggleCardView()
                     setMoreOpen(false)
                   }}
-                  onThemeChange={(next) => {
-                    onThemeChange(next)
+                  onOpenSettings={() => {
+                    onOpenSettings()
                     setMoreOpen(false)
                   }}
                   onToggleFocus={() => {

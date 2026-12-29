@@ -49,8 +49,6 @@ interface SidebarProps {
   coverage: Map<string, number>
   /** 键为节标识，值为该节缺少证据的断言数量。 */
   claimCounts: Map<string, number>
-  /** 缺少证据的断言总数。 */
-  claimTotal: number
   connection: MnConnection
   onRetryConnection: () => void
   onSelectDocument: (id: string) => void
@@ -150,7 +148,6 @@ export function Sidebar({
   outline,
   coverage,
   claimCounts,
-  claimTotal,
   connection,
   onRetryConnection,
   onSelectDocument,
@@ -255,7 +252,6 @@ export function Sidebar({
           outline={outline}
           coverage={coverage}
           claimCounts={claimCounts}
-          claimTotal={claimTotal}
           onSelect={onSelectOutline}
         />
       )}

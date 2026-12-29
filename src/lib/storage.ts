@@ -13,6 +13,7 @@ export const STORAGE_KEYS = {
   knowledge: 'mn-writer:knowledge:v1',
   cards: 'mn-writer:cards-snapshot:v1',
   folders: 'mn-writer:folders:v1',
+  shortcuts: 'mn-writer:shortcuts:v1',
 } as const
 
 /** 写在 NSUserDefaults 里的轻量设置。 */
@@ -23,6 +24,7 @@ const PREFERENCE_KEYS = [
   STORAGE_KEYS.panelSize,
   STORAGE_KEYS.cards,
   STORAGE_KEYS.folders,
+  STORAGE_KEYS.shortcuts,
 ]
 const DOCS_KEY = STORAGE_KEYS.documents
 const ACTIVE_KEY = STORAGE_KEYS.activeId
@@ -33,6 +35,17 @@ export type ThemeMode = 'light' | 'dark' | 'system'
 
 let cache: Map<string, string> | null = null
 let bootstrapTask: Promise<void> | null = null
+
+/** 存储重读以后要跟着刷新的模块。 */
+const reloadListeners = new Set<() => void>()
+
+/** 订阅存储重读。 */
+export function subscribeStorageReload(listener: () => void): () => void {
+  reloadListeners.add(listener)
+  return () => {
+    reloadListeners.delete(listener)
+  }
+}
 
 /** 还没完成的写入任务。形态切换前要等这些任务结束。 */
 const pendingWrites = new Set<Promise<unknown>>()
@@ -148,7 +161,9 @@ export function bootstrapStorage(): Promise<void> {
  */
 export function reloadStorage(): Promise<void> {
   bootstrapTask = null
-  return bootstrapStorage()
+  return bootstrapStorage().then(() => {
+    for (const listener of reloadListeners) listener()
+  })
 }
 
 export function readStoredValue(key: string): string | null {

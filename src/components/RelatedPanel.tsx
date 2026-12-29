@@ -146,7 +146,6 @@ export function RelatedPanel({
                           {hit.card.citationKey && (
                             <span className="related-card-key">@{hit.card.citationKey}</span>
                           )}
-                          {hit.cited && <span className="related-card-cited">引用来源</span>}
                           {hit.via && (
                             <span
                               className="related-card-via"
@@ -162,8 +161,6 @@ export function RelatedPanel({
                               {hint.text}
                             </span>
                           )}
-                          {mark === 1 && <span className="related-card-mark">有用</span>}
-                          {mark === -1 && <span className="related-card-mark">没用</span>}
                         </span>
                       </span>
                     </div>

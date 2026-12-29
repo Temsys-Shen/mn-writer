@@ -101,7 +101,8 @@ function cjkTokens(segment: string): string[] {
 
 function latinTokens(segment: string): string[] {
   const tokens: string[] = []
-  for (const word of segment.split(/[^a-z0-9']+/)) {
+  // 小数与百分比按完整词项保留，例如 87.4% 记为 87.4。
+  for (const word of segment.match(/[a-z0-9']+(?:\.[0-9]+)*/g) ?? []) {
     const term = word.replace(/^'+|'+$/g, '')
     if (term.length < 2) continue
     if (ENGLISH_STOPWORDS.has(term)) continue
@@ -110,27 +111,29 @@ function latinTokens(segment: string): string[] {
   return tokens
 }
 
+/** 把文本切成检索词并统计出现次数。 */
+export function termCounts(value: string): Map<string, number> {
+  const text = normalizeText(value)
+  const counts = new Map<string, number>()
+  if (!text) return counts
+  const segments = text.match(/[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+|[^\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+/g)
+  if (!segments) return counts
+  for (const segment of segments) {
+    const list = isCjkRun(segment) ? cjkTokens(segment) : latinTokens(segment)
+    for (const term of list) {
+      counts.set(term, (counts.get(term) ?? 0) + 1)
+    }
+  }
+  return counts
+}
+
 /**
  * 把文本切成检索词。
  *
  * 相同词只保留一次，词序不影响结果。
  */
 export function tokenize(value: string): string[] {
-  const text = normalizeText(value)
-  if (!text) return []
-  const segments = text.match(/[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+|[^\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+/g)
-  if (!segments) return []
-  const seen = new Set<string>()
-  const tokens: string[] = []
-  for (const segment of segments) {
-    const list = isCjkRun(segment) ? cjkTokens(segment) : latinTokens(segment)
-    for (const term of list) {
-      if (seen.has(term)) continue
-      seen.add(term)
-      tokens.push(term)
-    }
-  }
-  return tokens
+  return [...termCounts(value).keys()]
 }
 
 /** 找出检索词在原文里的出现位置。 */

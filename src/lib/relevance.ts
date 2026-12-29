@@ -1,26 +1,23 @@
 /**
  * 卡片相关度引擎。
  *
- * 思路来自检索：把当前写作段落当作查询，把学习集里的卡片当作文档。
- * 命中权重按字段区分，标题与标签远重于批注；
- * 词的稀有度用逆文档频率衡量，出现在大量卡片里的词几乎不参与打分；
- * 覆盖率记录一张卡片承接了查询多少内容，覆盖越广排名越靠前。
+ * 检索使用分字段 BM25F。中文按字符二元组切分，英文、数字、年份与百分比
+ * 按完整词项切分，保留精确的字面锚点；素材卡通常短，标题、术语与数字
+ * 构成最可靠的关联信号，不再需要向量模型。
+ *
+ * 字段权重沿用原有取值：标题 3.2，正文 3，标签 2.4，文献 1.6，批注 0.85。
+ * 每个字段按自身平均长度归一后合并为加权词频。
  */
 
 import type { MnCard } from '../types'
 import { feedbackFactor, type CardFeedbackValue } from './cardFeedback'
-import { sameText } from './cardSummary'
 import { usageFactor } from './knowledge'
-import { locateTerms, tokenize } from './tokenize'
+import { cardContentOf, citedPassage, findPassage } from './relevancePassage'
+import { termCounts } from './tokenize'
 
 export type RelevanceField = 'title' | 'content' | 'tags' | 'document' | 'comments'
 
-/**
- * 字段权重。
- *
- * 标题与正文是卡片的主要内容，权重高于标签与文献。
- * 摘录卡没有标题，正文因此承担主要的匹配作用。
- */
+/** 字段权重。 */
 const FIELD_WEIGHTS: Record<RelevanceField, number> = {
   title: 3.2,
   content: 3,
@@ -37,24 +34,120 @@ const FIELD_LABELS: Record<RelevanceField, string> = {
   comments: '批注',
 }
 
+/** BM25F 中的自由参数。 */
+const BM25_K1 = 1.2
+/** BM25F 长度归一化强度。 */
+const BM25_B = 0.75
 /** 低于该逆文档频率的词视为噪声，不参与打分。 */
 const MIN_IDF = 0.35
 /** 命中权重低于该值的卡片不进入结果。 */
-const MIN_SCORE = 1.2
-/** 单个词在同一字段里最多计三次，避免长文重复刷分。 */
-const MAX_TERM_COUNT = 3
+const MIN_SCORE = 0.25
 
-/**
- * 反馈分层。
- *
- * 作者的判断优先于检索得分：判定有用的证据排在最前，
- * 判定没用的证据排到最后。
- */
-function feedbackTier(value: CardFeedbackValue | undefined, cited: boolean): number {
-  if (value === 1) return 0
-  if (cited) return 1
-  if (value === -1) return 3
-  return 2
+/** 卡片画像：各字段词频与字段总词数。 */
+export interface CardProfile {
+  id: string
+  card: MnCard
+  fields: Record<RelevanceField, Map<string, number>>
+  /** 全部检索词，用于 Jaccard 覆盖率。 */
+  terms: Set<string>
+  /** 各字段词总数，用于长度归一。 */
+  fieldLengths: Record<RelevanceField, number>
+  /** 全部检索词总数。 */
+  total: number
+}
+
+/** 检索索引。 */
+export interface RelevanceIndex {
+  profiles: Map<string, CardProfile>
+  /** 检索词到逆文档频率。 */
+  idf: Map<string, number>
+  /** 各字段平均长度。 */
+  avgFieldLengths: Record<RelevanceField, number>
+  docCount: number
+}
+
+/** 空索引，没有写作上下文时直接复用。 */
+export const EMPTY_RELEVANCE_INDEX: RelevanceIndex = {
+  profiles: new Map(),
+  idf: new Map(),
+  avgFieldLengths: {
+    title: 0,
+    content: 0,
+    tags: 0,
+    document: 0,
+    comments: 0,
+  },
+  docCount: 0,
+}
+
+/** 为一批卡片建立 BM25F 索引。 */
+export function buildRelevanceIndex(cards: MnCard[]): RelevanceIndex {
+  const profiles = new Map<string, CardProfile>()
+  const documentFrequency = new Map<string, number>()
+  const fieldLengthsSum: Record<RelevanceField, number> = {
+    title: 0,
+    content: 0,
+    tags: 0,
+    document: 0,
+    comments: 0,
+  }
+  const fieldDocCount: Record<RelevanceField, number> = {
+    title: 0,
+    content: 0,
+    tags: 0,
+    document: 0,
+    comments: 0,
+  }
+
+  for (const card of cards) {
+    const fields: Record<RelevanceField, Map<string, number>> = {
+      title: termCounts(card.title),
+    content: termCounts(cardContentOf(card)),
+      tags: termCounts(card.tags.join(' ')),
+      document: termCounts(card.documentTitle ?? ''),
+      comments: termCounts(card.comments.map((comment) => comment.text).join(' ')),
+    }
+    const fieldLengths: Record<RelevanceField, number> = {
+      title: 0,
+      content: 0,
+      tags: 0,
+      document: 0,
+      comments: 0,
+    }
+    let total = 0
+    for (const field of Object.keys(FIELD_WEIGHTS) as RelevanceField[]) {
+      let length = 0
+      for (const count of fields[field].values()) length += count
+      fieldLengths[field] = length
+      total += length
+    }
+    const unique = new Set<string>()
+    for (const map of Object.values(fields)) {
+      for (const term of map.keys()) unique.add(term)
+    }
+    for (const term of unique) {
+      documentFrequency.set(term, (documentFrequency.get(term) ?? 0) + 1)
+    }
+    for (const field of Object.keys(fieldLengthsSum) as RelevanceField[]) {
+      fieldLengthsSum[field] += fieldLengths[field]
+      if (fieldLengths[field] > 0) fieldDocCount[field] += 1
+    }
+    profiles.set(card.id, { id: card.id, card, fields, terms: unique, fieldLengths, total })
+  }
+
+  const docCount = Math.max(cards.length, 1)
+  const avgFieldLengths: Record<RelevanceField, number> = {
+    title: fieldLengthsSum.title / Math.max(fieldDocCount.title, 1),
+    content: fieldLengthsSum.content / Math.max(fieldDocCount.content, 1),
+    tags: fieldLengthsSum.tags / Math.max(fieldDocCount.tags, 1),
+    document: fieldLengthsSum.document / Math.max(fieldDocCount.document, 1),
+    comments: fieldLengthsSum.comments / Math.max(fieldDocCount.comments, 1),
+  }
+  const idf = new Map<string, number>()
+  for (const [term, frequency] of documentFrequency) {
+    idf.set(term, Math.log(1 + (docCount - frequency + 0.5) / (frequency + 0.5)))
+  }
+  return { profiles, idf, avgFieldLengths, docCount }
 }
 
 export interface RelevanceQuery {
@@ -69,9 +162,9 @@ export interface RelevanceQuery {
 export interface RelevanceHit {
   card: MnCard
   score: number
- /** 归一化到 0 至 1 的覆盖率。 */
+  /** 归一化到 0 至 1 的覆盖率。 */
   coverage: number
- /** 命中的字段。 */
+  /** 命中的字段。 */
   fields: RelevanceField[]
   /** 命中的检索词，供界面标出关联点。 */
   terms: string[]
@@ -79,91 +172,15 @@ export interface RelevanceHit {
   passage: string
   /** 这张卡片是正文里写下的引用所对应的来源。 */
   cited: boolean
-  /** 概念扩展命中时的关联路径。 */
+  /** 保留字段以兼容现有组件，概念扩展已移除后不再产生。 */
   via?: { term: string; bridge: string }
-}
-
-type TermMap = Map<string, number>
-
-export interface CardProfile {
-  id: string
-  card: MnCard
-  fields: Record<RelevanceField, TermMap>
-  /** 全部检索词，用于长度归一。 */
-  total: number
-}
-
-export interface RelevanceIndex {
-  profiles: Map<string, CardProfile>
-  /** 检索词到逆文档频率。 */
-  idf: Map<string, number>
-  docCount: number
-}
-
-/**
- * 参与匹配的卡片正文。
- *
- * 正文与标题文字相同时只算标题，正文不再重复计入。
- */
-function cardContent(card: MnCard): string {
-  const excerpt = card.excerpt.trim()
-  if (!excerpt) return card.preview?.trim() ?? ''
-  return sameText(excerpt, card.title) ? '' : excerpt
-}
-
-function countTerms(text: string): TermMap {
-  const map: TermMap = new Map()
-  for (const term of tokenize(text)) {
-    map.set(term, (map.get(term) ?? 0) + 1)
-  }
-  return map
-}
-
-function cardProfile(card: MnCard): CardProfile {
-  const fields: Record<RelevanceField, TermMap> = {
-    title: countTerms(card.title),
-    content: countTerms(cardContent(card)),
-    tags: countTerms(card.tags.join(' ')),
-    document: countTerms(card.documentTitle ?? ''),
-    comments: countTerms(card.comments.map((comment) => comment.text).join(' ')),
-  }
-  let total = 0
-  for (const map of Object.values(fields)) {
-    for (const count of map.values()) total += count
-  }
-  return { id: card.id, card, fields, total }
-}
-
-/**
- * 为一组卡片建立检索索引。
- *
- * 卡片内容变化时重建一次，查询过程只做哈希查找。
- */
-export function buildRelevanceIndex(cards: MnCard[]): RelevanceIndex {
-  const profiles = new Map<string, CardProfile>()
-  const documentFrequency = new Map<string, number>()
-  for (const card of cards) {
-    const profile = cardProfile(card)
-    profiles.set(card.id, profile)
-    const unique = new Set<string>()
-    for (const map of Object.values(profile.fields)) {
-      for (const term of map.keys()) unique.add(term)
-    }
-    for (const term of unique) {
-      documentFrequency.set(term, (documentFrequency.get(term) ?? 0) + 1)
-    }
-  }
-  const docCount = Math.max(cards.length, 1)
-  const idf = new Map<string, number>()
-  for (const [term, frequency] of documentFrequency) {
-    idf.set(term, Math.log(1 + docCount / (1 + frequency)))
-  }
-  return { profiles, idf, docCount }
 }
 
 export interface RelevanceOptions {
   /** 排除的卡片，例如正文已经插入的卡片。 */
   excludeIds?: Set<string>
+  /** 候选卡片标识，由反向表提供；未指定时遍历全部卡片。 */
+  candidateIds?: Set<string>
   /** 作者对检索结果的判断，用于调整得分。 */
   feedback?: Map<string, CardFeedbackValue>
   /** 卡片在历次写作中的使用次数。 */
@@ -174,81 +191,22 @@ export interface RelevanceOptions {
   limit?: number
 }
 
-interface ScoredTerm {
-  term: string
-  idf: number
-  fields: RelevanceField[]
+/** 查询分段词频：当前段落、标题与前文段落。 */
+function queryTermCounts(query: RelevanceQuery): Map<string, number> {
+  const counts = new Map<string, number>()
+  const add = (text: string | undefined, weight: number): void => {
+    if (!text) return
+    for (const [term, freq] of termCounts(text)) {
+      counts.set(term, (counts.get(term) ?? 0) + freq * weight)
+    }
+  }
+  add(query.text, 1)
+  add(query.heading, 0.8)
+  add(query.previous, 0.45)
+  return counts
 }
 
-/** 原文片段的最长字数。 */
-const MAX_PASSAGE_LENGTH = 90
-
-const SENTENCE_BOUNDARY = /[。！？；.!?;]/
-
-/** 取命中位置所在的句子，过长时截断。 */
-function extractPassage(text: string, position: number): string {
-  // 小数点与省略号不算句末，否则「0.31」会被切成两半。
-  const isBoundary = (index: number): boolean => {
-    const char = text[index] ?? ''
-    if (!SENTENCE_BOUNDARY.test(char)) return false
-    if (char === '.' || char === '…') {
-      const before = text[index - 1] ?? ''
-      const after = text[index + 1] ?? ''
-      if (/\d/.test(before) && /\d/.test(after)) return false
-    }
-    return true
-  }
-  let start = 0
-  for (let index = position - 1; index >= 0 && position - index < MAX_PASSAGE_LENGTH; index -= 1) {
-    if (isBoundary(index)) {
-      start = index + 1
-      break
-    }
-  }
-  let end = text.length
-  for (let index = position; index < text.length && index - position < MAX_PASSAGE_LENGTH; index += 1) {
-    if (isBoundary(index)) {
-      end = index + 1
-      break
-    }
-  }
-  const slice = text.slice(start, end).trim()
-  if (slice.length <= MAX_PASSAGE_LENGTH) return slice
-  return `${slice.slice(0, MAX_PASSAGE_LENGTH)}…`
-}
-
-/**
- * 从来源里取出与当前写作对应的原文。
- *
- * 取稀有度最高的命中词所在句子，
- * 没有命中时退回摘录开头，让作者看到卡片讲了什么。
- */
-function findPassage(card: MnCard, terms: string[], idf: Map<string, number>): string {
-  const sources = [card.excerpt, ...card.comments.map((comment) => comment.text)].filter(
-    (value): value is string => Boolean(value && value.trim()),
-  )
-  let best = { text: '', weight: 0 }
-  for (const source of sources) {
-    const text = source.replace(/\s+/g, ' ').trim()
-    const located = locateTerms(terms, text)
-    for (const [term, positions] of located) {
-      const weight = idf.get(term) ?? 0
-      if (weight <= best.weight) continue
-      best = { text: extractPassage(text, positions[0] ?? 0), weight }
-    }
-  }
-  if (best.text) return best.text
-  const fallback = sources[0]?.replace(/\s+/g, ' ').trim() ?? ''
-  return fallback.length > MAX_PASSAGE_LENGTH
-    ? `${fallback.slice(0, MAX_PASSAGE_LENGTH)}…`
-    : fallback
-}
-
-/**
- * 按查询检索相关卡片。
- *
- * 结果按得分降序排列，得分相近时覆盖率高的排在前面。
- */
+/** 按查询检索相关卡片。 */
 export function searchRelevantCards(
   index: RelevanceIndex,
   query: RelevanceQuery,
@@ -258,20 +216,11 @@ export function searchRelevantCards(
   const exclude = options.excludeIds
   if (limit <= 0) return []
 
-  const queryTerms = new Map<string, number>()
-  for (const term of tokenize(query.text)) queryTerms.set(term, 1)
-  // 标题只占查询权重的一部分，避免标题词淹没段落本身。
-  for (const term of tokenize(query.heading ?? '')) {
-    queryTerms.set(term, Math.max(queryTerms.get(term) ?? 0, 0.8))
-  }
-  // 上一段提供承接线索，权重最低。
-  for (const term of tokenize(query.previous ?? '')) {
-    queryTerms.set(term, Math.max(queryTerms.get(term) ?? 0, 0.45))
-  }
+  const queryTerms = queryTermCounts(query)
   if (queryTerms.size === 0) return []
 
-  let totalIdf = 0
   const usable: { term: string; idf: number; weight: number }[] = []
+  let totalIdf = 0
   for (const [term, weight] of queryTerms) {
     const idf = index.idf.get(term) ?? 0
     if (idf < MIN_IDF) continue
@@ -281,69 +230,68 @@ export function searchRelevantCards(
   if (usable.length === 0 || totalIdf <= 0) return []
 
   const hits: RelevanceHit[] = []
-  for (const card of index.profiles.values()) {
-    if (exclude?.has(card.id)) continue
+  for (const profile of index.profiles.values()) {
+    if (exclude?.has(profile.id)) continue
+    if (options.candidateIds && !options.candidateIds.has(profile.id)) continue
     let score = 0
-    let matchedIdf = 0
-    const scored: ScoredTerm[] = []
+    let shared = 0
+    const scored: { term: string; idf: number; fields: RelevanceField[] }[] = []
+
     for (const item of usable) {
       let weight = 0
       const fields: RelevanceField[] = []
       for (const field of Object.keys(FIELD_WEIGHTS) as RelevanceField[]) {
-        const count = card.fields[field].get(item.term)
+        const count = profile.fields[field].get(item.term)
         if (!count) continue
         fields.push(field)
-        weight += FIELD_WEIGHTS[field] * Math.min(count, MAX_TERM_COUNT)
+        const fieldLength = profile.fieldLengths[field] ?? 0
+        const avgLength = index.avgFieldLengths[field] ?? 0
+        const normDenom = 1 - BM25_B + BM25_B * (fieldLength / Math.max(avgLength, 1))
+        const fieldFreq = count / Math.max(normDenom, 1e-9)
+        weight += FIELD_WEIGHTS[field] * fieldFreq
       }
       if (weight <= 0) continue
-      score += item.idf * weight * item.weight
-      matchedIdf += item.idf * item.weight
+      score += item.idf * item.weight * (weight * (BM25_K1 + 1)) / (weight + BM25_K1)
+      shared += 1
       scored.push({ term: item.term, idf: item.idf, fields })
     }
-    if (score < MIN_SCORE) continue
-    const coverage = Math.min(matchedIdf / totalIdf, 1)
-    // 覆盖率把「命中很多词但都很少见」的卡片排到后面。
-    const factor = feedbackFactor(options.feedback?.get(card.card.id))
+
+    if (score <= 0) continue
+    const union = queryTerms.size + profile.terms.size - shared
+    const coverage = union > 0 ? shared / union : 0
+    const factor = feedbackFactor(options.feedback?.get(profile.card.id))
     const finalScore =
-      score * (0.6 + 0.8 * coverage) * factor * usageFactor(options.usage?.get(card.card.id))
+      score * (0.6 + 0.8 * coverage) * factor * usageFactor(options.usage?.get(profile.card.id))
     if (finalScore < MIN_SCORE) continue
+
     const terms = scored
       .slice()
       .sort((left, right) => right.idf - left.idf)
       .map((item) => item.term)
     hits.push({
-      card: card.card,
+      card: profile.card,
       score: finalScore,
       coverage,
       fields: [...new Set(scored.flatMap((item) => item.fields))],
       terms: terms.slice(0, 8),
-      passage: findPassage(
-        card.card,
-        terms,
-        index.idf,
-      ),
-      cited: options.citedIds?.has(card.card.id) ?? false,
+      passage: findPassage(profile.card, terms, index.idf),
+      cited: options.citedIds?.has(profile.card.id) ?? false,
     })
   }
 
-  // 正文里写下的引用，其来源卡片一定出现在结果里。
   for (const id of options.citedIds ?? []) {
     if (hits.length >= limit) break
     if (exclude?.has(id)) continue
     if (hits.some((hit) => hit.card.id === id)) continue
-    const card = index.profiles.get(id)?.card
-    if (!card) continue
-    const excerpt = card.excerpt.replace(/\s+/g, ' ').trim()
+    const profile = index.profiles.get(id)
+    if (!profile) continue
     hits.push({
-      card,
+      card: profile.card,
       score: 0,
       coverage: 0,
       fields: [],
       terms: [],
-      passage:
-        excerpt.length > MAX_PASSAGE_LENGTH
-          ? `${excerpt.slice(0, MAX_PASSAGE_LENGTH)}…`
-          : excerpt,
+      passage: citedPassage(profile.card),
       cited: true,
     })
   }
@@ -356,6 +304,13 @@ export function searchRelevantCards(
     return right.score - left.score || right.coverage - left.coverage
   })
   return hits.slice(0, limit)
+}
+
+function feedbackTier(value: CardFeedbackValue | undefined, cited: boolean): number {
+  if (value === 1) return 0
+  if (cited) return 1
+  if (value === -1) return 3
+  return 2
 }
 
 /** 命中字段的中文说明，用于解释推荐理由。 */

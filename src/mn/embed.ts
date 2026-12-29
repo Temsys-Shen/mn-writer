@@ -17,6 +17,13 @@ export interface EmbedState {
   available: boolean
 }
 
+/** 形态切换的结果。失败时带上原因，界面据此提示。 */
+export interface SurfaceResult {
+  ok: boolean
+  /** 失败原因，取自原生层的判定。成功时为空。 */
+  reason: string
+}
+
 let currentMode: SurfaceMode = 'floating'
 /** 宿主是否已经给出形态。没有确定之前不渲染具体布局。 */
 let resolved = false
@@ -64,27 +71,33 @@ export async function readEmbedState(): Promise<EmbedState> {
   }
 }
 
-/** 进入脑图区形态。 */
-export async function enterEmbedded(): Promise<boolean> {
+/** 进入脑图区形态。失败时给出原因，供界面提示。 */
+export async function enterEmbedded(): Promise<SurfaceResult> {
   resolved = false
   try {
-    const result = await hostCall<{ ok?: boolean }>('embed:enter')
-    if (result?.ok) setMode('embedded')
-    return Boolean(result?.ok)
-  } catch {
-    return false
+    const result = await hostCall<{ ok?: boolean; reason?: string }>('embed:enter')
+    if (result?.ok) {
+      setMode('embedded')
+      return { ok: true, reason: '' }
+    }
+    return { ok: false, reason: result?.reason ?? '' }
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) }
   }
 }
 
-/** 回到浮动窗口形态。 */
-export async function exitEmbedded(): Promise<boolean> {
+/** 回到浮动窗口形态。失败时给出原因，供界面提示。 */
+export async function exitEmbedded(): Promise<SurfaceResult> {
   resolved = false
   try {
-    const result = await hostCall<{ ok?: boolean }>('embed:exit')
-    if (result?.ok) setMode('floating')
-    return Boolean(result?.ok)
-  } catch {
-    return false
+    const result = await hostCall<{ ok?: boolean; reason?: string }>('embed:exit')
+    if (result?.ok) {
+      setMode('floating')
+      return { ok: true, reason: '' }
+    }
+    return { ok: false, reason: result?.reason ?? '' }
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) }
   }
 }
 

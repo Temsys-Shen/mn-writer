@@ -1,14 +1,13 @@
 /**
  * 联想扩展。
  *
- * 直接命中只覆盖与当前段落字面重合的卡片。
- * 联想扩展以命中的卡片为桥梁，沿卡片关联再走一跳，
- * 让作者看到当前段落之外仍然相关的材料。
+ * 联想以命中的卡片为桥梁，沿卡片关联再走一跳，
+ * 让作者看到当前段落之外仍然相关的材料。关联索引由增量检索索引统一维护。
  */
 
 import type { MnCard } from '../types'
 import type { CardFeedbackValue } from './cardFeedback'
-import { buildRelationIndex, findCardRelations, type RelationIndex, type RelationKind } from './relations'
+import { findCardRelations, type RelationIndex, type RelationKind } from './relations'
 import type { RelevanceHit } from './relevance'
 
 /** 关联分的下限，低于该值的关联不带进结果。 */
@@ -23,10 +22,6 @@ const PER_BRIDGE_LIMIT = 2
 export interface AssociationIndex extends RelationIndex {
   /** 参与联想的卡片。 */
   cards: MnCard[]
-}
-
-export function buildAssociationIndex(cards: MnCard[]): AssociationIndex {
-  return { cards, terms: buildRelationIndex(cards).terms }
 }
 
 export interface AssociationHit {
@@ -76,7 +71,7 @@ export function associationLabel(hit: AssociationHit): string {
  * 同一张卡片经多条路径到达时保留得分最高的一条。
  */
 export function findAssociations(
-  catalog: AssociationIndex,
+  index: RelationIndex,
   hits: RelevanceHit[],
   options: AssociationOptions = {},
 ): AssociationHit[] {
@@ -92,9 +87,9 @@ export function findAssociations(
     const weight = BRIDGE_WEIGHTS[rank] ?? 0.6
     const relations = findCardRelations(
       bridge.card,
-      catalog.cards,
+      [],
       RELATIONS_PER_BRIDGE,
-      catalog,
+      index,
     )
     // 每种关联类型只保留得分最高的一条，
     // 避免联想全部落在同一篇文献里，失去横向探索的意义。

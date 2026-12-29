@@ -6,7 +6,9 @@
  */
 
 import type { MnCard } from '../types'
+import { getAdapter } from './index'
 import { loadCardDirect } from './cards'
+import { mergeCardDetails } from './cardStore'
 import { callNative, nativeBridgeAvailable } from './native'
 
 export interface ExcerptResult {
@@ -38,7 +40,8 @@ interface ExcerptPayload {
  * 脑图上的卡片与摘录正文要过一小段时间才写完。
  * 立即读卡会读不到内容，因此留出一段等待时间。
  */
-const EXCERPT_SETTLE_MS = 600
+const EXCERPT_SETTLE_MS = 150
+const EXCERPT_RETRY_DELAYS = [200, 400]
 
 /**
  * 摘录创建的等待上限。
@@ -96,16 +99,31 @@ export async function loadExcerptCard(
   text: string,
   page?: number,
 ): Promise<MnCard | null> {
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  const adapter = getAdapter()
+  for (let attempt = 0; attempt <= EXCERPT_RETRY_DELAYS.length; attempt += 1) {
     try {
-      // 这张卡由摘录创建而来，读卡时按摘录卡处理。
-      const card = await loadCardDirect(cardId, true)
-      if (card) return card
+      // 与「刷新卡片内容」共用同一套权威读卡接口，保证标题、文献名、引用键与媒体项一致。
+      const [card] = await adapter.getCards([cardId])
+      if (card) {
+        const normalized: MnCard =
+          card.kind === 'note' ? { ...card, kind: 'excerpt' } : card
+        mergeCardDetails([normalized])
+        return normalized
+      }
     } catch {
-      // 读卡失败时重试，全部失败后走下面的兜底。
+      // 读卡失败时重试，全部失败后回落到原生直读或最小兜底。
     }
-    if (attempt < 2) await wait(EXCERPT_SETTLE_MS)
+    const delay = EXCERPT_RETRY_DELAYS[attempt]
+    if (delay) await wait(delay)
   }
+
+  try {
+    const fallback = await loadCardDirect(cardId, true)
+    if (fallback) return fallback
+  } catch {
+    // 原生直读也失败时走最小卡片兜底。
+  }
+
   if (!text) return null
   return {
     id: cardId,

@@ -3,15 +3,11 @@ import { EditorContent, useEditorState } from '@tiptap/react'
 import { Square } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { BubbleToolbar } from './components/BubbleToolbar'
-import { CardPicker } from './components/CardPicker'
-import { CrossRefPicker } from './components/CrossRefPicker'
-import { FootnoteDialog } from './components/FootnoteDialog'
+import { AppDialogs } from './components/AppDialogs'
 import { ParagraphSurface } from './components/ParagraphSurface'
-import { RelatedCardsDialog } from './components/RelatedCardsDialog'
 import { ResizeGrip } from './components/ResizeGrip'
 import { Sidebar } from './components/Sidebar'
 import { TopBar } from './components/TopBar'
-import { StatsPanel } from './components/StatsPanel'
 import { citationPluginKey, selectCitation } from './editor/citationPlugin'
 import { setCitationCards } from './editor/citationRegistry'
 import { createExtensions } from './editor/extensions'
@@ -66,6 +62,7 @@ export default function App() {
   const [sidebarTab, setSidebarTab] = useState<'docs' | 'cards' | 'related' | 'outline'>('cards')
   const [pickerOpen, setPickerOpen] = useState(false)
   const [statsOpen, setStatsOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [focusMode, setFocusMode] = useState(false)
   const [cardQuery, setCardQuery] = useState('')
   const { hint: toastHint, pending: pendingHint, setToast, setPending: setPendingHint } = useHints()
@@ -76,7 +73,9 @@ export default function App() {
   usePushedCards()
   // 形态切换会打开另一份页面，切换前要把本侧没写盘的内容写盘。
   const { guard: guardSurface, bind: bindFlushSave } = useSurfaceGuard()
-  const surface = useSurface(guardSurface)
+  const surface = useSurface(guardSurface, (message) => {
+    setToast(`切换界面形态失败：${message}`)
+  })
   const panels = useEmbeddedPanels()
   usePanelSizeRestore()
   const cardView = useSyncExternalStore(subscribeCardView, getCardViewMode, getCardViewMode)
@@ -214,6 +213,7 @@ export default function App() {
     loading: loadingCards,
     ensureCards,
     refresh: refreshCards,
+    topicId,
   } = useCardLibrary(adapter)
 
   /**
@@ -284,7 +284,8 @@ export default function App() {
     associations,
     evidence: evidenceHits,
     suggest,
-  } = useWritingEvidence(editor, indexCards, insertedCardIds, {
+  } = useWritingEvidence(editor, allCards, insertedCardIds, {
+    topicId,
     feedback,
     usage: usageCounts,
     citationIndex,
@@ -382,12 +383,14 @@ export default function App() {
   useWriterShortcuts({
     pickerOpen,
     focusMode,
+    suspended: settingsOpen,
     onOpenPicker: () => setPickerOpen(true),
     onToggleFocus: () => setFocusMode((value) => !value),
     onToggleSurface: surface.toggle,
     onSave: () => {
       setToast(flushSave() ? '文稿已保存到本地' : '保存失败，请导出 JSON 备份')
     },
+    onOpenSettings: () => setSettingsOpen(true),
   })
 
   // 嵌入脑图区时把键盘事件留在页面里，避免透传到下层脑图。
@@ -409,7 +412,6 @@ export default function App() {
         hasDocument={Boolean(activeDocument)}
         saveState={saveState}
         editor={editor}
-        theme={theme}
         cardView={cardView}
         hasCards={insertedCounts.size > 0}
         sidebarOpen={embedded ? panels.expanded === 'sidebar' : sidebarOpen}
@@ -424,7 +426,7 @@ export default function App() {
         onOpenPicker={() => setPickerOpen(true)}
         onToggleFocus={() => setFocusMode((value) => !value)}
         onToggleCardView={toggleCardView}
-        onThemeChange={setTheme}
+        onOpenSettings={() => setSettingsOpen(true)}
         onCopyMarkdown={copyMarkdown}
         onDownloadMarkdown={downloadMarkdown}
         onDownloadJson={downloadJson}
@@ -449,7 +451,6 @@ export default function App() {
       outline={outline}
       coverage={coverage}
       claimCounts={claimIndex.counts}
-      claimTotal={claimIndex.total}
       connection={connection}
       onRetryConnection={() => void refreshCards()}
       onSelectDocument={handleSelectDocument}
@@ -552,39 +553,32 @@ export default function App() {
         onSearchLibrary={onSearchLibrary}
       />
 
-      <CardPicker
-        open={pickerOpen}
+      <AppDialogs
         cards={allCards}
         insertedCounts={insertedCounts}
-        loading={loadingCards}
-        onClose={() => setPickerOpen(false)}
-        onInsert={insertCard}
+        loadingCards={loadingCards}
         selectedCardIds={selectedCardIds}
         onEnsureCards={ensureCards}
+        onInsertCard={insertCard}
+        onFocusCard={focusCard}
+        pickerOpen={pickerOpen}
+        onClosePicker={() => setPickerOpen(false)}
+        crossRefOpen={crossRefOpen}
+        crossRefTargets={crossRefTargets}
+        onCloseCrossRef={() => setCrossRefOpen(false)}
+        onInsertCrossRef={insertCrossRef}
+        statsOpen={statsOpen}
+        stats={stats}
+        onCloseStats={() => setStatsOpen(false)}
+        settingsOpen={settingsOpen}
+        theme={theme}
+        onThemeChange={setTheme}
+        onCloseSettings={() => setSettingsOpen(false)}
+        relatedCard={relatedTarget}
+        onCloseRelated={() => setRelatedTarget(null)}
+        pendingHint={pendingHint}
+        toastHint={toastHint}
       />
-
-      <CrossRefPicker
-        open={crossRefOpen}
-        targets={crossRefTargets}
-        onClose={() => setCrossRefOpen(false)}
-        onInsert={insertCrossRef}
-      />
-
-      <StatsPanel open={statsOpen} stats={stats} onClose={() => setStatsOpen(false)} />
-
-      <RelatedCardsDialog
-        card={relatedTarget}
-        cards={allCards}
-        key={relatedTarget?.id ?? 'related-cards'}
-        onClose={() => setRelatedTarget(null)}
-        onInsert={insertCard}
-        onFocus={focusCard}
-      />
-
-      <FootnoteDialog />
-
-      {pendingHint && <div className="toast is-pending">{pendingHint}</div>}
-      {toastHint && <div className="toast">{toastHint}</div>}
 
       {!embedded && <ResizeGrip />}
     </div>

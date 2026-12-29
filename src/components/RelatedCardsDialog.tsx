@@ -102,7 +102,6 @@ export function RelatedCardsDialog({
             <Network size={15} strokeWidth={1.8} />
           </span>
           <div className="related-dialog-headings">
-            <span className="related-dialog-eyebrow">关联网络</span>
             <span className="related-dialog-title">{cardSummary(card).identifier}</span>
           </div>
           <button type="button" className="mn-icon-button" onClick={onClose} title="关闭">
@@ -155,10 +154,6 @@ export function RelatedCardsDialog({
           {scope === 'related' && relations.length === 0 && (
             <div className="picker-empty">这张卡片还没有可以追溯的关联。</div>
           )}
-        </div>
-
-        <div className="related-dialog-foot">
-          <span>关联依据：同一文献条目、同一篇文献、共享标签、内容相近</span>
         </div>
       </div>
     </div>

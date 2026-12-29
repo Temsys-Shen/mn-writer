@@ -125,6 +125,15 @@ export async function resolveCardMedia(
   return resolved
 }
 
+/** 清除某张卡片的失败媒体缓存，刷新卡片时允许重新取图。 */
+export function clearFailedMedia(noteId: string): void {
+  if (!noteId) return
+  const prefix = `${noteId}:`
+  for (const key of failedKeys) {
+    if (key.startsWith(prefix)) failedKeys.delete(key)
+  }
+}
+
 /** 释放已经取回的媒体地址。 */
 export function releaseMediaUrls(): void {
   for (const url of urlCache.values()) {

@@ -6,12 +6,13 @@
  */
 
 import { useCallback } from 'react'
+import type { InsertCardOptions } from './useCardInsertion'
 import type { LibraryDocumentHit, LibraryNoteHit, MnAdapter, MnCard } from '../types'
 import { useLibrarySearch } from './useLibrarySearch'
 
 interface LibraryActionsOptions {
   adapter: MnAdapter
-  insertCard: (card: MnCard) => void
+  insertCard: (card: MnCard, options?: InsertCardOptions) => void
   onToast: (message: string) => void
 }
 
@@ -40,7 +41,7 @@ export function useLibraryActions({ adapter, insertCard, onToast }: LibraryActio
         onToast('无法读取该卡片')
         return
       }
-      insertCard(card)
+      insertCard(card, { fresh: true })
     },
     [adapter, insertCard, onToast],
   )

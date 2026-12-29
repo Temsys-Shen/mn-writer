@@ -35,6 +35,8 @@ import { openRelatedCards } from '../lib/relatedCardsEvent'
 import { showToast } from '../lib/toast'
 import { useCardMedia } from '../hooks/useCardMedia'
 import { getAdapter } from '../mn'
+import { mergeCardDetails } from '../mn/cardStore'
+import { clearFailedMedia } from '../mn/media'
 import type { MnCard, MnMedia } from '../types'
 
 const LONG_EXCERPT_LENGTH = 150
@@ -174,6 +176,8 @@ export function CardNodeView({
       setMenuOpen(false)
       return
     }
+    clearFailedMedia(next.id)
+    mergeCardDetails([next])
     updateAttributes({ snapshot: next, cardId: next.id })
     showToast('卡片内容已更新')
     setMenuOpen(false)

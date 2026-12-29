@@ -5,40 +5,23 @@
  */
 
 import {
-  Check,
   Download,
   FileJson,
   FileText,
   Focus,
   GalleryVerticalEnd,
   ListCollapse,
-  Monitor,
-  Moon,
-  Sun,
+  Settings,
   Upload,
 } from 'lucide-react'
 import { useRef } from 'react'
 import type { CardViewMode } from '../lib/cardView'
-import type { ThemeMode } from '../lib/storage'
-
-const THEME_LABEL = {
-  light: '浅色',
-  dark: '深色',
-  system: '跟随系统',
-}
-
-const THEME_OPTIONS: { value: ThemeMode; label: string; Icon: typeof Sun }[] = [
-  { value: 'system', label: THEME_LABEL.system, Icon: Monitor },
-  { value: 'light', label: THEME_LABEL.light, Icon: Sun },
-  { value: 'dark', label: THEME_LABEL.dark, Icon: Moon },
-]
 
 interface TopBarMoreMenuProps {
-  theme: ThemeMode
   cardView: CardViewMode
   hasCards: boolean
   onToggleCardView: () => void
-  onThemeChange: (theme: ThemeMode) => void
+  onOpenSettings: () => void
   onToggleFocus: () => void
   onCopyMarkdown: () => void
   onDownloadMarkdown: () => void
@@ -47,11 +30,10 @@ interface TopBarMoreMenuProps {
 }
 
 export function TopBarMoreMenu({
-  theme,
   cardView,
   hasCards,
   onToggleCardView,
-  onThemeChange,
+  onOpenSettings,
   onToggleFocus,
   onCopyMarkdown,
   onDownloadMarkdown,
@@ -72,24 +54,10 @@ export function TopBarMoreMenu({
           卡片视图：{cardView === 'compact' ? '简洁' : '完整'}
         </button>
       )}
-      <div className="more-section-label">主题</div>
-      {THEME_OPTIONS.map((option) => (
-        <button
-          type="button"
-          role="menuitemradio"
-          aria-checked={theme === option.value}
-          key={option.value}
-          onClick={() => onThemeChange(option.value)}
-        >
-          <option.Icon size={15} />
-          {option.label}
-          {theme === option.value && (
-            <span className="menu-check">
-              <Check size={13} strokeWidth={2.4} />
-            </span>
-          )}
-        </button>
-      ))}
+      <button type="button" role="menuitem" onClick={onOpenSettings}>
+        <Settings size={15} strokeWidth={1.8} />
+        设置
+      </button>
       <div className="mn-card-menu-sep" />
       <button type="button" role="menuitem" onClick={onToggleFocus}>
         <Focus size={15} strokeWidth={1.8} />

@@ -8,9 +8,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { getAdapter } from '../mn'
 import type { WritingContext } from '../lib/context'
-import { cardText, conceptWords } from '../lib/conceptWords'
 import { longestConceptWord, pickGapQuery } from '../lib/gapQuery'
 import type { RelevanceHit } from '../lib/relevance'
+import { conceptWordsOf } from '../lib/relevanceStore'
 import type { LibraryDocumentHit, LibraryNoteHit, MnCard } from '../types'
 
 export type LibrarySuggestStatus = 'idle' | 'loading' | 'done' | 'error'
@@ -42,18 +42,8 @@ const INITIAL_STATE: LibrarySuggestState = {
 const SUGGEST_LIMIT = 4
 /** 段落停止输入以后再检索，避免每次击键都请求宿主。 */
 const SUGGEST_DELAY = 420
-
 /** 空的词集合。引用稳定，不会触发重算。 */
 const EMPTY_WORDS = new Set<string>()
-
-/** 卡片文字里出现的概念词。 */
-function wordsOf(cards: MnCard[]): Set<string> {
-  const words = new Set<string>()
-  for (const card of cards) {
-    for (const word of conceptWords(cardText(card))) words.add(word)
-  }
-  return words
-}
 
 export function useLibrarySuggest({
   context,
@@ -63,7 +53,13 @@ export function useLibrarySuggest({
   const adapter = useMemo(() => getAdapter(), [])
   const [state, setState] = useState<LibrarySuggestState>(INITIAL_STATE)
   const sequence = useRef(0)
-  const coveredWords = useMemo(() => wordsOf(hits.map((hit) => hit.card)), [hits])
+  const coveredWords = useMemo(() => {
+    const words = new Set<string>()
+    for (const hit of hits) {
+      for (const word of conceptWordsOf(hit.card)) words.add(word)
+    }
+    return words
+  }, [hits])
   const paragraph = context?.paragraph ?? ''
 
   /**
@@ -73,7 +69,14 @@ export function useLibrarySuggest({
    * 没有段落上下文时不必算，缺料检索本来也不会发起。
    */
   const knownWords = useMemo(
-    () => (paragraph ? wordsOf(cards) : EMPTY_WORDS),
+    () => {
+      if (!paragraph) return EMPTY_WORDS
+      const words = new Set<string>()
+      for (const card of cards) {
+        for (const word of conceptWordsOf(card)) words.add(word)
+      }
+      return words
+    },
     [cards, paragraph],
   )
 

@@ -9,6 +9,7 @@ import { useCallback } from 'react'
 import type { Editor } from '@tiptap/core'
 import { NodeSelection } from '@tiptap/pm/state'
 import { insertCardBlock } from '../editor/insertCard'
+import { refreshCardInEditor } from '../editor/refreshCard'
 import { countInsertedCards } from '../lib/inserted'
 import { cardLabel } from '../lib/cardSummary'
 import type { MnCard } from '../types'
@@ -21,6 +22,11 @@ interface CardInsertionOptions {
   onInserted: () => void
 }
 
+export interface InsertCardOptions {
+  /** 调用方已经通过权威读卡取回最新卡片，无需再后台刷新一次。 */
+  fresh?: boolean
+}
+
 export function useCardInsertion({
   editor,
   onToast,
@@ -29,7 +35,7 @@ export function useCardInsertion({
   onInserted,
 }: CardInsertionOptions) {
   return useCallback(
-    (card: MnCard) => {
+    (card: MnCard, options?: InsertCardOptions) => {
       if (!editor) return
       const { selection } = editor.state
       const cursor = selection.empty ? selection.$from : selection.$to
@@ -51,6 +57,9 @@ export function useCardInsertion({
         count > 1 ? `已插入「${label}」，正文共有 ${count} 处引用` : `已插入「${label}」`,
       )
       onInserted()
+      if (!options?.fresh) {
+        void refreshCardInEditor(editor, card.id)
+      }
     },
     [editor, onInserted, onRecordUse, onSync, onToast],
   )

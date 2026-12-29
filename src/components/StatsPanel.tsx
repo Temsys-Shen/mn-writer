@@ -34,7 +34,6 @@ export function StatsPanel({ open, stats, onClose }: StatsPanelProps) {
   if (!open) return null
 
   const content: StatItem[] = [
-    { label: '字数', value: stats.words.toLocaleString('zh-CN') },
     { label: '字符数（不计空格）', value: stats.characters.toLocaleString('zh-CN') },
     { label: '字符数（计空格）', value: stats.charactersWithSpaces.toLocaleString('zh-CN') },
     { label: '中文字符', value: stats.cjkCharacters.toLocaleString('zh-CN') },
@@ -43,8 +42,6 @@ export function StatsPanel({ open, stats, onClose }: StatsPanelProps) {
 
   const structure: StatItem[] = [
     { label: '段落', value: stats.paragraphs.toLocaleString('zh-CN') },
-    { label: '行', value: stats.lines.toLocaleString('zh-CN') },
-    { label: '页', value: stats.pages.toLocaleString('zh-CN') },
     { label: '卡片', value: stats.cards.toLocaleString('zh-CN') },
     { label: '脚注', value: stats.footnotes.toLocaleString('zh-CN') },
     { label: '表格', value: stats.tables.toLocaleString('zh-CN') },
@@ -88,7 +85,6 @@ export function StatsPanel({ open, stats, onClose }: StatsPanelProps) {
             </span>
           </div>
         </div>
-
         <section className="stats-section">
           <h3 className="stats-section-title">内容</h3>
           <dl className="stats-grid">
@@ -112,10 +108,6 @@ export function StatsPanel({ open, stats, onClose }: StatsPanelProps) {
             ))}
           </dl>
         </section>
-
-        <footer className="stats-foot">
-          行数与页数按每行 38 个字符、每页 36 行估算，仅供篇幅参考。
-        </footer>
       </div>
     </div>
   )
